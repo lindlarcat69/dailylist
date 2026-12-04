@@ -1010,7 +1010,15 @@ async function cloudStart(){
   try{
     const remote = await Cloud.startSync();
     const local = await api('/api/cloud/payload');
-    if (!remote) await pushNow();                                   // 第一次：把這台電腦的資料搬上去
+    const localCount = (local.payload.tasks||[]).length, remoteCount = (remote && remote.tasks||[]).length;
+    if (!remote) await pushNow();                                   // 雲端還沒有：把這台電腦的資料搬上去
+    else if (!local.rev && localCount && remoteCount){              // 這台第一次登入，兩邊都有資料：問要怎麼辦
+      const how = await askFirstSync(localCount, remoteCount);
+      await api('/api/cloud/backup');
+      if (how==='merge'){ await api('/api/cloud/apply',{data:remote, mode:'merge', dedupe:true}); await pushNow(); }
+      else if (how==='local'){ await api('/api/cloud/apply',{data:{...local.payload, rev:remote.rev||0}, mode:'replace'}); await api('/api/cloud/touch'); await pushNow(); }
+      else await api('/api/cloud/apply',{data:remote, mode:'replace'});
+    }
     else if (local.dirty){ if ((remote.rev||0) > local.rev) await api('/api/cloud/apply',{data:remote, mode:'merge'}); await pushNow(); }
     else await api('/api/cloud/apply',{data:remote, mode:'replace'});
     CS.started=true; setSync('ok');
@@ -1026,6 +1034,19 @@ if (window.Cloud){
   });
   window.addEventListener('online', () => { if (Cloud.current()) { if (!CS.started) cloudStart(); else pushNow(); } });
   window.addEventListener('offline', () => setSync('off'));
+}
+function askFirstSync(nLocal, nRemote){
+  return new Promise(res => {
+    modal(`<div class="ct">☁ 這台電腦和雲端都有資料</div>
+      <div class="cs">這台電腦上有 <b>${nLocal}</b> 件任務，雲端上有 <b>${nRemote}</b> 件。<br>要怎麼處理？（不管選哪個，這台電腦原本的資料都會先備份）</div>
+      <button class="opt on" data-h="merge"><b>兩邊合併（建議）</b><span>兩邊的任務都留著，名稱和頻率一樣的只留一個</span></button>
+      <button class="opt" data-h="local"><b>用這台電腦的</b><span>雲端改成跟這台一樣（例如：這台是你主要用的電腦）</span></button>
+      <button class="opt" data-h="remote"><b>用雲端的</b><span>這台電腦改成跟雲端一樣</span></button>
+      <button class="btn pri" id="fsGo" style="flex:none;height:46px">確定</button>`);
+    let h='merge';
+    $('#card').querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{ h=b.dataset.h; $('#card').querySelectorAll('[data-h]').forEach(x=>x.classList.toggle('on',x===b)); });
+    $('#fsGo').onclick=()=>{ closeModal(); res(h); };
+  });
 }
 function openLogin(msg){
   modal(`<div class="login-logo">✓</div>

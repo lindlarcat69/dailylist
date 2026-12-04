@@ -654,10 +654,19 @@ function mergeRemote(r) {
   }
   for (const k of ['doneAt', 'reminded', 'promoteAsked', 'snooze']) D[k] = { ...(r[k] || {}), ...(D[k] || {}) };
 }
-function applyRemote(r, mode) {
+function applyRemote(r, mode, dedupe) {
   applying = true;
   try {
-    if (mode === 'merge') mergeRemote(r);
+    if (mode === 'merge') {
+      mergeRemote(r);
+      if (dedupe) {   // 兩台電腦各自建的同名任務（例如都用了範本），只留一個
+        const seen = new Map(), localIds = new Set((D._localIds || []));
+        const key = t => `${t.name}|${t.freq}|${(t.days || []).join(',')}|${t.monthday || ''}|${t.date || ''}`;
+        const out = [];
+        for (const t of D.tasks) { const k = key(t); if (seen.has(k)) continue; seen.set(k, t.id); out.push(t); }
+        D.tasks = out;
+      }
+    }
     else for (const k of SYNC_KEYS) D[k] = r[k] != null ? r[k] : (k === 'tasks' ? [] : {});
     D.cloud.rev = r.rev || 0;
     if (D.tasks.length) D.firstRun = false;
@@ -840,7 +849,13 @@ const API = {
     applying = true; try { save(); } finally { applying = false; }
     return { ok: true };
   },
-  'cloud/apply'(b) { return applyRemote(b.data || {}, b.mode); },
+  'cloud/apply'(b) { return applyRemote(b.data || {}, b.mode, b.dedupe); },
+  'cloud/backup'() {
+    try { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `before-cloud-${Date.now()}.json`), JSON.stringify(D, null, 1), 'utf8'); } catch (e) { logError('備份失敗：' + e); }
+    return { ok: true };
+  },
+  'cloud/touch'() { const n = Date.now(); for (const t of D.tasks) t.mtime = n; D.cloud.dirty = true; return { ok: true }; },
   'update/install'() {
     if (!autoUpdater || !updateReady) return { ok: false };
     quitting = true; save();
@@ -898,7 +913,7 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
-  await wait(5000); await shot('w1');
-  await win.webContents.executeJavaScript(`closeModal(); openChangelog()`, true); await wait(700); await shot('w2');
+  await wait(5000);
+  await win.webContents.executeJavaScript(`closeModal(); void askFirstSync(12, 5); 1`, true); await wait(700); await shot('fs');
   quitting = true; app.exit(0);
 }
