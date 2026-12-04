@@ -1,0 +1,174 @@
+// 雲端：Firebase 登入與資料同步（打包成 src/cloud.js，在畫面這邊執行）
+import { initializeApp, deleteApp } from 'firebase/app';
+import {
+  getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut,
+  onAuthStateChanged, setPersistence, browserLocalPersistence,
+} from 'firebase/auth';
+import {
+  initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
+  writeBatch, updateDoc, serverTimestamp,
+} from 'firebase/firestore';
+
+const CONFIG = {
+  apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
+  authDomain: 'dailylist-linkou.firebaseapp.com',
+  projectId: 'dailylist-linkou',
+  storageBucket: 'dailylist-linkou.firebasestorage.app',
+  messagingSenderId: '370545909484',
+  appId: '1:370545909484:web:c33b607303b0648ed1cfc9',
+};
+const SITE = '林口';
+const DOMAIN = 'dailylist-linkou.app';
+
+const app = initializeApp(CONFIG);
+const auth = getAuth(app);
+const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+setPersistence(auth, browserLocalPersistence).catch(() => {});
+
+// 名字（中文）→ 登入用的 Email：把 UTF-8 轉成 16 進位
+function nameToEmail(name) {
+  const bytes = new TextEncoder().encode(String(name).trim());
+  return 'u' + [...bytes].map(b => b.toString(16).padStart(2, '0')).join('') + '@' + DOMAIN;
+}
+const cleanName = n => String(n || '').trim().replace(/\s+/g, '');
+const validBirthday = b => /^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(String(b || ''));
+
+function errText(e) {
+  const c = (e && e.code) || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)) return '名字或生日不對';
+  if (/too-many-requests/.test(c)) return '試太多次了，請等幾分鐘再試';
+  if (/network-request-failed|unavailable/.test(c)) return '連不上網路';
+  if (/email-already-in-use/.test(c)) return '這個名字已經有帳號了';
+  if (/permission-denied/.test(c)) return '沒有權限（帳號可能被停用了）';
+  return (e && e.message) || '發生錯誤';
+}
+
+let me = null;             // { uid, name, site, role, active }
+let unsubData = null;
+let lastRev = 0;
+let handlers = { onRemote: null, onMember: null, onStatus: null };
+const status = s => handlers.onStatus && handlers.onStatus(s);
+
+async function loadMember(uid) {
+  const s = await getDoc(doc(db, 'members', uid));
+  return s.exists() ? { uid, ...s.data() } : null;
+}
+
+async function bootstrapDone() {
+  try { return (await getDoc(doc(db, 'meta', 'bootstrap'))).exists(); } catch (e) { return true; }
+}
+
+const Cloud = {
+  SITE,
+  on(h) { handlers = { ...handlers, ...h }; },
+  current() { return me; },
+  /** 等 Firebase 確認目前的登入狀態 */
+  ready() {
+    return new Promise(res => {
+      const off = onAuthStateChanged(auth, async u => {
+        off();
+        if (!u) return res(null);
+        try {
+          me = await loadMember(u.uid);
+          if (!me || me.active === false) { await signOut(auth); me = null; return res(null); }
+          res(me);
+        } catch (e) { res(me = { uid: u.uid, name: '', offline: true }); }
+      });
+    });
+  },
+  async login(name, birthday) {
+    name = cleanName(name);
+    if (!name) throw new Error('請輸入名字');
+    if (!validBirthday(birthday)) throw new Error('生日請打 8 碼，例如 19860312');
+    try {
+      const cr = await signInWithEmailAndPassword(auth, nameToEmail(name), birthday);
+      const m = await loadMember(cr.user.uid);
+      if (!m) { await signOut(auth); throw Object.assign(new Error('這個帳號還沒被加入，請找管理者'), { code: 'x' }); }
+      if (m.active === false) { await signOut(auth); throw Object.assign(new Error('這個帳號已經停用了'), { code: 'x' }); }
+      me = m;
+      return me;
+    } catch (e) {
+      if (e.code === 'x') throw e;
+      // 還沒有任何管理者：讓第一個人建立管理者帳號
+      if (/invalid-credential|user-not-found/.test(e.code || '') && !(await bootstrapDone())) {
+        const err = new Error('還沒有任何帳號。要用這個名字和生日建立「管理者」帳號嗎？');
+        err.bootstrap = true; throw err;
+      }
+      throw new Error(errText(e));
+    }
+  },
+  async createAdmin(name, birthday) {
+    name = cleanName(name);
+    if (!validBirthday(birthday)) throw new Error('生日請打 8 碼，例如 19860312');
+    let cr;
+    try { cr = await createUserWithEmailAndPassword(auth, nameToEmail(name), birthday); }
+    catch (e) { throw new Error(errText(e)); }
+    const uid = cr.user.uid;
+    const b = writeBatch(db);
+    b.set(doc(db, 'members', uid), { name, site: SITE, role: 'admin', active: true, createdAt: serverTimestamp() });
+    b.set(doc(db, 'meta', 'bootstrap'), { admin: uid, at: serverTimestamp() });
+    try { await b.commit(); } catch (e) { await signOut(auth); throw new Error('建立管理者失敗：' + errText(e)); }
+    me = { uid, name, site: SITE, role: 'admin', active: true };
+    return me;
+  },
+  async logout() {
+    if (unsubData) { unsubData(); unsubData = null; }
+    await signOut(auth); me = null; lastRev = 0;
+  },
+
+  // ───── 成員管理（管理者） ─────
+  async listMembers() {
+    const qs = await getDocs(collection(db, 'members'));
+    return qs.docs.map(d => ({ uid: d.id, ...d.data(), createdAt: null }))
+      .sort((a, b) => (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.name.localeCompare(b.name, 'zh-Hant'));
+  },
+  async addMember(name, birthday, role = 'member') {
+    name = cleanName(name);
+    if (!name) throw new Error('請輸入名字');
+    if (!validBirthday(birthday)) throw new Error('生日請打 8 碼，例如 19860312');
+    // 用第二個連線建帳號，才不會把管理者自己登出
+    const tmp = initializeApp(CONFIG, 'add-' + Date.now());
+    try {
+      const a2 = getAuth(tmp);
+      let cr;
+      try { cr = await createUserWithEmailAndPassword(a2, nameToEmail(name), birthday); }
+      catch (e) { throw new Error(errText(e)); }
+      await setDoc(doc(db, 'members', cr.user.uid), { name, site: SITE, role, active: true, createdAt: serverTimestamp() });
+      await signOut(a2);
+      return cr.user.uid;
+    } finally { deleteApp(tmp).catch(() => {}); }
+  },
+  async setMember(uid, patch) {
+    const ok = {};
+    for (const k of ['active', 'role']) if (k in patch) ok[k] = patch[k];
+    await updateDoc(doc(db, 'members', uid), ok);
+  },
+
+  // ───── 個人資料同步 ─────
+  /** 開始同步：回傳雲端目前的資料（沒有的話是 null） */
+  async startSync() {
+    if (!me) return null;
+    const ref = doc(db, 'userData', me.uid);
+    const snap = await getDoc(ref);
+    const data = snap.exists() ? snap.data() : null;
+    lastRev = data ? (data.rev || 0) : 0;
+    if (unsubData) unsubData();
+    unsubData = onSnapshot(ref, s => {
+      status(s.metadata.hasPendingWrites ? 'saving' : 'ok');
+      if (!s.exists() || s.metadata.hasPendingWrites) return;
+      const d = s.data();
+      if ((d.rev || 0) > lastRev) { lastRev = d.rev || 0; handlers.onRemote && handlers.onRemote(d); }
+    }, e => status('error:' + errText(e)));
+    return data;
+  },
+  async push(payload, device) {
+    if (!me) return { ok: false };
+    lastRev = Math.max(lastRev, payload.rev || 0);
+    await setDoc(doc(db, 'userData', me.uid), { ...payload, device, updatedAt: serverTimestamp() });
+    return { ok: true, rev: payload.rev };
+  },
+  nameToEmail,
+};
+
+window.Cloud = Cloud;
+

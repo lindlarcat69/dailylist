@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function memberDoc() { return /databases/$(database)/documents/members/$(request.auth.uid); }
+    function isMember() { return signedIn() && exists(memberDoc()) && get(memberDoc()).data.active == true; }
+    function isAdmin() { return isMember() && get(memberDoc()).data.role == 'admin'; }
+    function bootstrap() { return /databases/$(database)/documents/meta/bootstrap; }
+
+    // 系統裡第一個帳號（管理者）的紀錄：誰都能看「有沒有」，只能建立一次
+    match /meta/bootstrap {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.admin == request.auth.uid
+        && getAfter(memberDoc()).data.role == 'admin';
+      allow update, delete: if false;
+    }
+
+    // 成員名單：同據點的人看得到；只有管理者能新增、停用
+    match /members/{uid} {
+      allow read: if isMember() || (signedIn() && uid == request.auth.uid);
+      allow create: if isAdmin()
+        || (signedIn() && uid == request.auth.uid
+            && request.resource.data.role == 'admin'
+            && !exists(bootstrap())
+            && getAfter(bootstrap()).data.admin == request.auth.uid);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // 每個人自己的清單：只有本人能讀寫
+    match /userData/{uid} {
+      allow read, write: if isMember() && uid == request.auth.uid;
+    }
+  }
+}

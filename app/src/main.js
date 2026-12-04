@@ -1,0 +1,896 @@
+'use strict';
+// 每日工作清單 v2 — 獨立桌面程式（Electron）
+const { app, BrowserWindow, ipcMain, shell, screen, Tray, Menu, Notification, dialog, nativeImage, clipboard, safeStorage } = require('electron');
+const AI = require('./ai');
+let autoUpdater = null;
+try { autoUpdater = require('electron-updater').autoUpdater; } catch (e) {}
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+const APP_NAME = '每日工作清單';
+const APP_ID = 'tw.dailylist.app';
+const VERSION = app.getVersion();
+const IS_WIN = process.platform === 'win32';
+
+app.setPath('userData', path.join(app.getPath('appData'), 'DailyList'));
+if (IS_WIN) app.setAppUserModelId(APP_ID);
+
+const DATA_DIR = app.getPath('userData');
+const DATA_FILE = path.join(DATA_DIR, 'data.json');
+const LOG_FILE = path.join(DATA_DIR, '完成紀錄.csv');
+const ERR_FILE = path.join(DATA_DIR, 'error.log');
+const BG_DIR = path.join(DATA_DIR, '背景圖片');
+const ICON = path.join(__dirname, 'icon.ico');
+const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
+const WEEK = '一二三四五六日';
+const SHADOW = 14;           // 面板外圍留給陰影的透明邊
+const TAB_W = 46, TAB_H = 190;
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BG_DIR, { recursive: true });
+
+function logError(msg) {
+  try { fs.appendFileSync(ERR_FILE, `[${new Date().toLocaleString('zh-TW', { hour12: false })}] ${msg}\n`, 'utf8'); } catch (e) {}
+}
+process.on('uncaughtException', e => logError('uncaught: ' + (e && e.stack || e)));
+
+// ───────── 日期 ─────────
+const pad = n => String(n).padStart(2, '0');
+const d2s = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const s2d = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const wd = d => (d.getDay() + 6) % 7;                 // 0 = 週一
+const lastDay = d => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+const sameDay = (a, b) => a && b && d2s(a) === d2s(b);
+function lastWeekdayOfMonth(d) { let x = new Date(d.getFullYear(), d.getMonth(), lastDay(d)); while (wd(x) >= 5) x = addDays(x, -1); return x; }
+function nextWorkday(d) { let x = addDays(d, 1); while (wd(x) >= 5) x = addDays(x, 1); return x; }
+const md = d => `${d.getMonth() + 1}/${d.getDate()}`;
+const mdw = d => `${d.getMonth() + 1}/${d.getDate()}（${WEEK[wd(d)]}）`;
+const daysBetween = (a, b) => Math.round((b - a) / 86400000);
+const nowHM = () => { const n = new Date(); return `${pad(n.getHours())}:${pad(n.getMinutes())}`; };
+const nowISO = () => { const n = new Date(); return `${d2s(n)}T${pad(n.getHours())}:${pad(n.getMinutes())}`; };
+
+// ───────── 資料 ─────────
+const newId = () => crypto.randomBytes(5).toString('hex');
+const blankAction = () => ({ mode: 'none', path: '', pattern: '', folder: '', filter: '*', askDate: false });
+function mkTask(name, freq, extra = {}) {
+  const t = { id: newId(), name, note: '', freq, days: [0, 1, 2, 3, 4], monthday: 1, date: '', remind: '', action: blankAction(), created: d2s(today()) };
+  const { action, ...rest } = extra;
+  if (action) Object.assign(t.action, action);
+  return Object.assign(t, rest);
+}
+function templateTasks() {
+  return [
+    mkTask('食登＋驗收表列印', 'daily', { note: '一鍵食登＋列印食登' }),
+    mkTask('日食材比對', 'daily', { action: { mode: 'pattern', pattern: '{desktop}\\日食材\\{yyyy}年\\{m}月\\日食材{roc}{mm}{dd}-{roc}{mm}{dd}.xlsx' } }),
+    mkTask('傳食登給營養師', 'daily', { note: 'LINE 群組', action: { mode: 'file', path: '{desktop}\\LINE.lnk' } }),
+    mkTask('印下週體溫表', 'weekly', { days: [3] }),
+    mkTask('月底報表列印', 'monthend', { action: { mode: 'file', path: '{desktop}\\月底要印的' } }),
+  ];
+}
+const DEFAULT_SETTINGS = { name: '', opacity: 0.72, fontScale: 1, bgOn: true, bgInterval: 30, onTop: false, autostart: true,
+  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null };
+
+let D = { settings: { ...DEFAULT_SETTINGS }, tasks: [], done: {}, skipped: {}, moved: {}, doneAt: {}, snooze: {}, reminded: {}, lastSeen: '', firstRun: true,
+  promoteAsked: {}, deleted: {}, cloud: {} };
+
+function migrateOld() {
+  // 從舊的 Python 版搬資料過來
+  try {
+    if (fs.existsSync(DATA_FILE)) return;
+    const oldBase = path.join(process.env.LOCALAPPDATA || '', 'DailyList');
+    const oldData = path.join(oldBase, 'app', 'data', 'data.json');
+    if (!fs.existsSync(oldData)) return;
+    fs.copyFileSync(oldData, DATA_FILE);
+    const oldLog = path.join(oldBase, 'app', 'data', '完成紀錄.csv');
+    if (fs.existsSync(oldLog)) fs.copyFileSync(oldLog, LOG_FILE);
+    const oldBg = path.join(oldBase, 'app', '背景圖片');
+    if (fs.existsSync(oldBg)) for (const f of fs.readdirSync(oldBg)) {
+      if (IMG_EXT.includes(path.extname(f).toLowerCase())) fs.copyFileSync(path.join(oldBg, f), path.join(BG_DIR, f));
+    }
+    try { fs.rmSync(oldBase, { recursive: true, force: true }); } catch (e) { logError('移除舊版資料夾失敗：' + e); }
+  } catch (e) { logError('搬移舊資料失敗：' + e); }
+}
+
+function load() {
+  migrateOld();
+  if (fs.existsSync(DATA_FILE)) {
+    try {
+      const x = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      D = Object.assign(D, x);
+      D.settings = Object.assign({ ...DEFAULT_SETTINGS }, x.settings || {});
+      if (x.settings && x.settings.width > 440) D.settings.width = 360;
+      for (const k of ['done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted', 'cloud']) D[k] = D[k] || {};
+      if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');
+      for (const t of D.tasks) { const a = blankAction(); Object.assign(a, t.action || {}); delete a.macro; delete a.macroOn; t.action = a; }
+    } catch (e) {
+      logError('讀取資料失敗：' + e);
+      try { fs.renameSync(DATA_FILE, DATA_FILE + '.壞掉' + Date.now()); } catch (e2) {}
+    }
+  }
+  backup();
+}
+function save() {
+  markDirty();
+  try {
+    const tmp = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(D, null, 1), 'utf8');
+    fs.renameSync(tmp, DATA_FILE);
+  } catch (e) { logError('存檔失敗：' + e); }
+}
+function backup() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return;
+    const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true });
+    const t = today(), dst = path.join(dir, `data-${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}.json`);
+    if (!fs.existsSync(dst)) {
+      fs.copyFileSync(DATA_FILE, dst);
+      const olds = fs.readdirSync(dir).filter(f => /^data-\d+\.json$/.test(f)).sort();
+      for (const o of olds.slice(0, -14)) fs.unlinkSync(path.join(dir, o));
+    }
+  } catch (e) { logError('備份失敗：' + e); }
+}
+const S = () => D.settings;
+const task = id => D.tasks.find(t => t.id === id);
+
+// ───────── 到期 ─────────
+// 每月第幾個星期幾：可以複選（舊資料只有一個 nth / nthWd）
+function nthLists(t) {
+  const nths = Array.isArray(t.nths) && t.nths.length ? t.nths.map(Number) : [+t.nth || 1];
+  const wds = Array.isArray(t.nthWds) && t.nthWds.length ? t.nthWds.map(Number) : [+t.nthWd || 0];
+  return { nths, wds };
+}
+function isDue(t, d) {
+  switch (t.freq) {
+    case 'daily': return (t.days || []).includes(wd(d));
+    case 'weekly': {
+      if (!(t.days || []).includes(wd(d))) return false;
+      if (+t.interval !== 2) return true;
+      const a = s2d(t.anchor) || s2d(t.created) || d;
+      const weeks = Math.round(daysBetween(addDays(a, -wd(a)), addDays(d, -wd(d))) / 7);
+      return ((weeks % 2) + 2) % 2 === 0;
+    }
+    case 'monthly':
+      if (t.monthMode === 'nth') {
+        const { nths, wds } = nthLists(t);
+        if (!wds.includes(wd(d))) return false;
+        return nths.includes(Math.ceil(d.getDate() / 7)) || (nths.includes(-1) && d.getDate() + 7 > lastDay(d));
+      }
+      return d.getDate() === Math.min(+t.monthday || 1, lastDay(d));
+    case 'yearly': return d.getMonth() + 1 === (+t.yearMonth || 1) && d.getDate() === Math.min(+t.monthday || 1, lastDay(d));
+    case 'monthend': return sameDay(d, lastWeekdayOfMonth(d));
+    case 'once': return t.date === d2s(d);
+  }
+  return false;
+}
+const has = (kind, id, occ) => (D[kind][id] || []).includes(occ);
+function mark(kind, id, occ, on = true) {
+  const l = D[kind][id] = D[kind][id] || [];
+  const i = l.indexOf(occ);
+  if (on && i < 0) l.push(occ);
+  if (!on && i >= 0) l.splice(i, 1);
+  if (l.length > 120) l.splice(0, l.length - 120);
+}
+const onceOcc = t => t.date || 'once';
+function unfinishedOn(d) {
+  const out = [];
+  for (const t of D.tasks) {
+    if (t.freq === 'once') {
+      const o = onceOcc(t);
+      if (t.date === d2s(d) && !has('done', t.id, o) && !has('skipped', t.id, o)) out.push([t, o]);
+    } else if (isDue(t, d)) {
+      const o = d2s(d);
+      if (!has('done', t.id, o) && !has('skipped', t.id, o)) out.push([t, o]);
+    }
+  }
+  return out;
+}
+function freqLabel(t) {
+  const days = (t.days || []).slice().sort();
+  if (t.freq === 'daily') return days.join() === '0,1,2,3,4' ? '每天' : days.length === 7 ? '天天' : '每週' + days.map(i => WEEK[i]).join('、');
+  if (t.freq === 'weekly') return (+t.interval === 2 ? '隔週' : '每週') + days.map(i => WEEK[i]).join('、');
+  if (t.freq === 'monthly') {
+    if (t.monthMode !== 'nth') return `每月 ${t.monthday} 號`;
+    const { nths, wds } = nthLists(t);
+    const nl = nths.slice().sort((a, b) => (a === -1 ? 9 : a) - (b === -1 ? 9 : b)).map(n => n === -1 ? '最後' : '一二三四'[n - 1]);
+    const one = nl.length === 1 && nl[0] === '最後' ? '最後一個' : `第${nl.join('、').replace('、最後', '和最後')}個`;
+    return `每月${one}週${wds.slice().sort().map(i => WEEK[i]).join('、')}`;
+  }
+  if (t.freq === 'yearly') return `每年 ${t.yearMonth || 1}/${t.monthday || 1}`;
+  if (t.freq === 'monthend') return '月底';
+  if (t.quick) return '便利貼';
+  if (t.freq === 'once') { const d = s2d(t.date); return d ? `${md(d)} 前` : '沒有期限'; }
+  return '';
+}
+const actionLabel = t => ({ file: '開檔', pattern: '依日期開檔', latest: '開最新檔' })[(t.action || {}).mode] || '';
+function item(t, occ, extra = {}) {
+  const a = t.action || {};
+  return Object.assign({ id: t.id, occ, name: t.name, note: t.note || '', done: has('done', t.id, occ), freq: freqLabel(t),
+    remind: t.remind || '', action: (a.mode || 'none') !== 'none', actionLabel: actionLabel(t), askDate: !!a.askDate,
+    snooze: D.snooze[t.id] || '', forDate: t.forDate || '', skipped: has('skipped', t.id, occ), carriedTo: has('moved', t.id, occ) }, extra);
+}
+function buildView() {
+  const d = today(), mon = addDays(d, -wd(d));
+  const daily = [], deadline = [], week = [], quick = [], later = [];
+  for (const t of D.tasks) {
+    if (t.freq === 'daily') { if (isDue(t, d)) daily.push(item(t, d2s(d))); }
+    else if (t.freq === 'once') {
+      const o = onceOcc(t), done = has('done', t.id, o), dd = s2d(t.date);
+      if (done && (D.doneAt[t.id + '|' + o] || '').slice(0, 10) !== d2s(d)) continue;
+      if (has('skipped', t.id, o)) continue;
+      let left = 999, lab = '';
+      if (dd) { left = daysBetween(d, dd); lab = left === 0 ? '今天' : left > 0 ? `還有 ${left} 天` : `過了 ${-left} 天`; }
+      if (t.quick) {
+        const age = Math.max(0, daysBetween(s2d(t.created) || d, d));
+        quick.push(item(t, o, { left: Math.min(left, 0), quick: true, age, ageLabel: age === 0 ? '今天' : `放了 ${age} 天` }));
+      } else {
+        const ex = { left, dueLabel: lab, dateLabel: dd ? mdw(dd) : '', carried: !!t.carried };
+        // 設定「當天才出現／提前幾天出現」的，還沒到時間先放到「之後才出現」
+        const ap = t.appearDays;
+        if (dd && ap != null && ap !== '' && left > +ap) later.push(item(t, o, { ...ex, showOn: mdw(addDays(dd, -(+ap))) }));
+        else deadline.push(item(t, o, ex));
+      }
+    } else {
+      for (let i = 0; i < 7; i++) {
+        const x = addDays(mon, i);
+        if (isDue(t, x) && !has('skipped', t.id, d2s(x)))
+          week.push(item(t, d2s(x), { dateLabel: mdw(x), isToday: sameDay(x, d), past: x < d, sortKey: d2s(x) }));
+      }
+    }
+  }
+  deadline.sort((a, b) => (a.done - b.done) || (a.left - b.left));
+  week.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || (a.done - b.done));
+  quick.sort((a, b) => (a.done - b.done) || (b.age - a.age));
+  const todo = [...quick, ...daily, ...week.filter(w => w.isToday), ...deadline.filter(x => x.left <= 0)].filter(i => !i.skipped);
+  return { today: d2s(d), todayLabel: mdw(d), weekend: wd(d) >= 5,
+    sections: [{ key: 'quick', title: '臨時便利貼', items: quick }, { key: 'daily', title: '每日', items: daily }, { key: 'deadline', title: '有期限', items: deadline }, { key: 'week', title: '本週其他', items: week },
+      { key: 'later', title: '之後才出現', items: later.sort((a, b) => a.left - b.left) }],
+    progress: [todo.filter(i => i.done).length, todo.length] };
+}
+
+// ───────── 滑動決定 ─────────
+let SWIPE = { mode: null, date: null };
+let APPROVED = null;
+function swipePayload(d, mode) {
+  return { mode, date: d2s(d), dateLabel: mdw(d), isToday: sameDay(d, today()),
+    cards: unfinishedOn(d).map(([t, occ]) => ({ id: t.id, occ, name: t.name, note: t.note || '', tag: freqLabel(t) })) };
+}
+function promotePayload() {
+  const d = today(), ds = d2s(d), cards = [];
+  D.promoteAsked = D.promoteAsked || {};
+  for (const t of D.tasks) {
+    if (!t.quick || has('done', t.id, onceOcc(t)) || D.promoteAsked[t.id] === ds) continue;
+    const age = daysBetween(s2d(t.created) || d, d);
+    if (age >= 2) cards.push({ id: t.id, occ: onceOcc(t), name: t.name, note: t.note || '', tag: `便利貼・放了 ${age} 天` });
+  }
+  return { mode: 'promote', date: ds, isToday: true, cards, title: `有 ${cards.length} 張便利貼放超過兩天了`,
+    hint: '往右滑：加入長期追蹤　往左滑：不用了，刪掉', rightLabel: '加入長期追蹤', leftLabel: '不用了', doneLabel: '好' };
+}
+async function promote(decisions) {
+  let made = 0, removed = 0;
+  for (const dec of decisions || []) {
+    const t = task(dec.id); if (!t) continue;
+    if (dec.keep) {
+      let r = AI.ruleParse(t.name, today());
+      const key = getKey();
+      if (key) { try { r = await AI.aiParse(t.name, key, today()); } catch (e) { logError('AI 長期追蹤：' + e.message); } }
+      const n = mkTask(r.name || t.name, r.freq || 'once', { days: r.days && r.days.length ? r.days : [0, 1, 2, 3, 4], monthday: r.monthday || 1,
+        interval: r.interval || 1, anchor: d2s(today()), monthMode: r.monthMode || 'day', nths: r.nths || [1], nthWds: r.nthWds || [0], yearMonth: r.yearMonth || 1,
+        date: r.freq === 'once' ? (r.date || '') : '', remind: r.remind || t.remind || '', note: [t.note, r.note].filter(Boolean).join('\n') });
+      n.action = JSON.parse(JSON.stringify(t.action || blankAction()));
+      n.mtime = Date.now(); D.tasks.push(n); made++;
+    } else removed++;
+    D.tasks = D.tasks.filter(x => x.id !== t.id);
+    D.deleted[t.id] = Date.now();
+    for (const k of ['done', 'skipped', 'moved', 'snooze', 'reminded']) delete D[k][t.id];
+  }
+  save();
+  return { made, removed };
+}
+function requestSwipe(mode, d = today()) {
+  const p = swipePayload(d, mode);
+  if (!p.cards.length) return false;
+  SWIPE = { mode, date: p.date };
+  showWindow();
+  send({ kind: 'swipe', ...p });
+  return true;
+}
+function applyDecisions(dateS, decisions) {
+  const d = s2d(dateS) || today();
+  const nd = d < today() ? today() : nextWorkday(d);
+  for (const dec of decisions || []) {
+    const t = task(dec.id); if (!t) continue;
+    if (dec.keep) {
+      if (t.freq === 'once') { t.date = d2s(nd); t.mtime = Date.now(); }
+      else {
+        mark('skipped', t.id, dec.occ); mark('moved', t.id, dec.occ);
+        const c = JSON.parse(JSON.stringify(t));
+        Object.assign(c, { id: newId(), mtime: Date.now(), freq: 'once', date: d2s(nd), carried: true, forDate: dec.occ, srcId: t.id, name: `${t.name}（${md(s2d(dec.occ))} 的）` });
+        D.tasks.push(c);
+      }
+    } else mark('skipped', t.id, dec.occ);
+  }
+  save();
+}
+const shouldBlock = () => S().shutdownCheck && APPROVED !== d2s(today()) && unfinishedOn(today()).length > 0;
+
+// ───────── 開檔 ─────────
+const DESKTOP = () => app.getPath('desktop');
+const ROC_RE = /(?<!\d)(1\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/g;
+function expand(s, d) {
+  const roc = d.getFullYear() - 1911;
+  return (s || '').replace(/\{desktop\}/g, DESKTOP()).replace(/\{yyyy\}/g, d.getFullYear()).replace(/\{roc\}/g, roc)
+    .replace(/\{mm\}/g, pad(d.getMonth() + 1)).replace(/\{m\}/g, d.getMonth() + 1).replace(/\{dd\}/g, pad(d.getDate())).replace(/\{d\}/g, d.getDate());
+}
+const rocDate = (y, m, dd) => { const x = new Date(+y + 1911, +m - 1, +dd); return x.getDate() === +dd ? x : null; };
+const exists = p => { try { return fs.existsSync(p); } catch (e) { return false; } };
+const isTemp = f => f.startsWith('~$') || f.toLowerCase() === 'desktop.ini';
+function wild(dir, pat) {
+  const re = new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+  try { return fs.readdirSync(dir).filter(f => re.test(f) && !isTemp(f)).map(f => path.join(dir, f)); } catch (e) { return []; }
+}
+const newest = list => list.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] || null;
+const isUrl = s => /^https?:\/\//i.test(s || '');
+function resolvePattern(pat, d) {
+  const want = expand(pat, d);
+  if (isUrl(want)) return [want, want];
+  if (exists(want)) return [want, want];
+  const dir = path.dirname(want), base = path.basename(want);
+  if (/[*?]/.test(base)) { const m = newest(wild(dir, base)); if (m) return [m, want]; }
+  // 檔名是「起-迄」區間的
+  const prefix = path.basename(pat.replace(/\\/g, '/')).split('{')[0];
+  const ext = path.extname(want).toLowerCase();
+  try {
+    for (const f of fs.readdirSync(dir).sort()) {
+      if (isTemp(f) || !f.startsWith(prefix) || path.extname(f).toLowerCase() !== ext) continue;
+      const ds = [...f.slice(prefix.length).matchAll(ROC_RE)].map(m => rocDate(m[1], m[2], m[3])).filter(Boolean);
+      if (ds.length >= 2 && ds[0] <= d && d <= ds[1]) return [path.join(dir, f), want];
+      if (ds.length === 1 && sameDay(ds[0], d)) return [path.join(dir, f), want];
+    }
+  } catch (e) {}
+  return [null, want];
+}
+function latestIn(folder, filt) {
+  const dir = expand(folder, today());
+  if (!exists(dir)) return [null, dir];
+  const files = wild(dir, filt || '*').filter(p => { try { return fs.statSync(p).isFile(); } catch (e) { return false; } });
+  return [newest(files), dir];
+}
+function tokenize(p0) {
+  let p = (p0 || '').trim().replace(/^"|"$/g, '');
+  const dk = DESKTOP();
+  if (p.toLowerCase().startsWith(dk.toLowerCase() + path.sep) || p.toLowerCase().startsWith(dk.toLowerCase() + '/')) p = '{desktop}' + p.slice(dk.length);
+  const name = path.basename(p.replace(/\\/g, '/'));
+  const head = p.slice(0, p.length - name.length);
+  let d = null, newName = name;
+  const m = new RegExp(ROC_RE.source).exec(name);
+  if (m) { d = rocDate(m[1], m[2], m[3]); newName = name.replace(ROC_RE, '{roc}{mm}{dd}'); }
+  else {
+    const m2 = /(20\d{2})([-_.]?)(0[1-9]|1[0-2])([-_.]?)(0[1-9]|[12]\d|3[01])/.exec(name);
+    if (m2) { d = new Date(+m2[1], +m2[3] - 1, +m2[5]); newName = name.replace(m2[0], `{yyyy}${m2[2]}{mm}${m2[4]}{dd}`); }
+  }
+  let out = head + newName;
+  if (d) {
+    out = out.split(`${d.getFullYear()}年`).join('{yyyy}年');
+    out = out.replace(new RegExp(`([\\\\/])${d.getMonth() + 1}月`, 'g'), '$1{m}月').replace(new RegExp(`([\\\\/])${pad(d.getMonth() + 1)}月`, 'g'), '$1{mm}月');
+  }
+  return { pattern: out, date: d ? d2s(d) : '' };
+}
+async function doOpen(t, dateS) {
+  const a = t.action || {};
+  const d = s2d(dateS) || s2d(t.forDate) || today();
+  let target = null, want = '';
+  if (a.mode === 'file') {
+    want = expand(a.path, d);
+    if (/^https?:\/\//i.test(want)) { await shell.openExternal(want); writeLog(t, '打開', want); return { ok: true, msg: '已打開網頁' }; }
+    target = exists(want) ? want : null;
+  } else if (a.mode === 'pattern') {
+    [target, want] = resolvePattern(a.pattern, d);
+    if (isUrl(target)) { await shell.openExternal(target); writeLog(t, '打開', target); return { ok: true, msg: '已打開網頁' }; }
+  }
+  else if (a.mode === 'latest') [target, want] = latestIn(a.folder, a.filter);
+  else return { ok: false, msg: '這個任務沒有設定要開什麼' };
+  if (!target) return { ok: false, msg: '找不到：' + (want || '（沒有填路徑）') };
+  const err = await shell.openPath(target);
+  if (err) return { ok: false, msg: '打不開：' + err };
+  writeLog(t, '打開', path.basename(target));
+  return { ok: true, msg: '已打開 ' + path.basename(target) };
+}
+function writeLog(t, what, extra = '') {
+  try {
+    const n = new Date();
+    const row = [d2s(n), `${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`, t.name, what, extra]
+      .map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(',') + '\r\n';
+    if (!fs.existsSync(LOG_FILE)) fs.writeFileSync(LOG_FILE, '﻿日期,時間,任務,動作,備註\r\n', 'utf8');
+    fs.appendFileSync(LOG_FILE, row, 'utf8');
+  } catch (e) { logError('寫完成紀錄失敗：' + e); }
+}
+
+// ───────── 視窗 ─────────
+let win = null, tray = null, quitting = false, collapsed = false;
+function workArea(b) { return (b ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay()).workArea; }
+function expandedBounds() {
+  const s = S(), w = Math.round(s.width) + SHADOW * 2;
+  let wa = workArea(s.pos ? { x: s.pos.x, y: s.pos.y, width: w, height: 100 } : null);
+  const h = Math.round((wa.height - 8) * Math.min(100, Math.max(40, s.heightPct || 100)) / 100) + SHADOW * 2 - 8;
+  let x = s.pos ? s.pos.x : wa.x + wa.width - w + SHADOW - 6;
+  let y = s.pos ? s.pos.y : wa.y + 4 - SHADOW + 6;
+  x = Math.min(Math.max(x, wa.x - SHADOW), wa.x + wa.width - w + SHADOW);
+  y = Math.min(Math.max(y, wa.y - SHADOW), wa.y + wa.height - Math.min(h, wa.height) + SHADOW);
+  return { x, y, width: w, height: Math.min(h, wa.height + SHADOW * 2) };
+}
+function collapsedBounds() {
+  const eb = expandedBounds(), wa = workArea(eb);
+  const y = S().tabY != null ? S().tabY : wa.y + Math.round((wa.height - TAB_H) / 2);
+  return { x: wa.x + wa.width - TAB_W, y: Math.min(Math.max(y, wa.y), wa.y + wa.height - TAB_H), width: TAB_W, height: TAB_H };
+}
+let moveTimer = null;
+function createWindow() {
+  collapsed = !!S().collapsed;
+  win = new BrowserWindow({
+    ...(collapsed ? collapsedBounds() : expandedBounds()),
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false, maximizable: false,
+    minimizable: true, fullscreenable: false, skipTaskbar: true, alwaysOnTop: !!S().onTop, show: false, title: APP_NAME, icon: ICON,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  if (process.env.DL_SHOT) win.webContents.on('console-message', (e, lvl, msg, line, src) => console.log('[R]', lvl, msg, src + ':' + line));
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  win.on('moved', () => {
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => {
+      const b = win.getBounds();
+      if (collapsed) S().tabY = b.y; else S().pos = { x: b.x, y: b.y };
+      save();
+    }, 300);
+  });
+  win.on('close', e => { if (!quitting) { e.preventDefault(); requestQuit(); } });
+  if (IS_WIN) {
+    win.on('query-session-end', e => {
+      if (shouldBlock()) { e.preventDefault(); requestSwipe('shutdown'); }
+    });
+    win.on('session-end', () => { quitting = true; save(); });
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  screen.on('display-metrics-changed', () => { if (win) win.setBounds(collapsed ? collapsedBounds() : expandedBounds()); });
+}
+function send(ev) { if (win && !win.isDestroyed()) win.webContents.send('ev', ev); }
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  if (collapsed) send({ kind: 'expand' });
+  win.show(); win.focus();
+  if (!S().onTop) { win.setAlwaysOnTop(true); setTimeout(() => win && win.setAlwaysOnTop(!!S().onTop), 1200); }
+}
+function setCollapsed(c) {
+  collapsed = c; S().collapsed = c; save();
+  if (win) win.setBounds(c ? collapsedBounds() : expandedBounds(), false);
+}
+// 把手上下拖：主程式跟著滑鼠移動視窗（只動上下）
+let dragTimer = null, dragOff = 0;
+function tabDrag(on) {
+  clearInterval(dragTimer); dragTimer = null;
+  if (!win || !collapsed) return;
+  if (on) {
+    dragOff = screen.getCursorScreenPoint().y - win.getBounds().y;
+    dragTimer = setInterval(() => {
+      if (!win) return;
+      const b = win.getBounds(), wa = workArea(b);
+      const y = Math.min(Math.max(screen.getCursorScreenPoint().y - dragOff, wa.y), wa.y + wa.height - b.height);
+      if (y !== b.y) win.setBounds({ x: wa.x + wa.width - TAB_W, y, width: TAB_W, height: TAB_H });
+    }, 16);
+  } else { S().tabY = win.getBounds().y; save(); }
+}
+function requestQuit() {
+  if (shouldBlock() && requestSwipe('close')) return { asked: true };
+  setTimeout(reallyQuit, 700); return { asked: false };
+}
+function reallyQuit() { quitting = true; save(); app.quit(); }
+
+function buildTray() {
+  tray = new Tray(nativeImage.createFromPath(ICON));
+  tray.setToolTip(APP_NAME);
+  const menu = () => Menu.buildFromTemplate([
+    { label: '打開清單', click: () => showWindow() },
+    { label: '新增任務', click: () => { showWindow(); send({ kind: 'add' }); } },
+    { label: collapsed ? '展開清單' : '收到旁邊', click: () => send({ kind: collapsed ? 'expand' : 'collapse' }) },
+    { type: 'separator' },
+    { label: '開機自動打開', type: 'checkbox', checked: !!S().autostart, click: m => { S().autostart = m.checked; setAutostart(m.checked); save(); send({ kind: 'refresh' }); } },
+    { label: '永遠在最上層', type: 'checkbox', checked: !!S().onTop, click: m => { S().onTop = m.checked; win.setAlwaysOnTop(m.checked); save(); send({ kind: 'refresh' }); } },
+    { type: 'separator' },
+    { label: '結束', click: () => { showWindow(); requestQuit(); } },
+  ]);
+  tray.on('click', () => { if (win.isVisible() && !collapsed) win.focus(); showWindow(); });
+  tray.on('right-click', () => tray.popUpContextMenu(menu()));
+}
+function setAutostart(on) {
+  if (!app.isPackaged) return;
+  try { app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, name: 'DailyList' }); } catch (e) { logError('開機啟動設定失敗：' + e); }
+}
+function ensureStartMenuShortcut() {
+  // 讓 Windows 通知顯示程式名稱和圖示
+  if (!IS_WIN || !app.isPackaged) return;
+  try {
+    const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', APP_NAME + '.lnk');
+    shell.writeShortcutLink(lnk, exists(lnk) ? 'replace' : 'create', { target: process.execPath, appUserModelId: APP_ID, icon: process.execPath, iconIndex: 0, description: APP_NAME });
+  } catch (e) { logError('捷徑：' + e); }
+}
+
+// ───────── 提醒 ─────────
+function fireReminder(t) {
+  const occ = t.freq === 'once' ? onceOcc(t) : d2s(today());
+  send({ kind: 'remind', task: item(t, occ) });
+  if (S().toast && Notification.isSupported()) {
+    const n = new Notification({ title: '提醒：' + t.name, body: t.note || '點這裡打開清單', icon: ICON, silent: false });
+    n.on('click', () => showWindow());
+    n.show();
+  }
+  showWindow();
+}
+let lastDaySeen = d2s(today());
+function tick() {
+  try {
+    const d = today(), ds = d2s(d), hm = nowHM(), now = nowISO();
+    if (ds !== lastDaySeen) { lastDaySeen = ds; backup(); APPROVED = null; send({ kind: 'newday' }); }
+    let changed = false;
+    for (const t of D.tasks.slice()) {
+      const sz = D.snooze[t.id];
+      if (sz) { if (sz <= now) { delete D.snooze[t.id]; changed = true; fireReminder(t); } continue; }
+      const r = t.remind;
+      if (!r || r > hm || D.reminded[t.id] === ds) continue;
+      if (t.freq === 'once') {
+        const dd = s2d(t.date); if (!dd || has('done', t.id, onceOcc(t))) continue;
+        const ap = t.appearDays != null && t.appearDays !== '' ? +t.appearDays : 0;   // 提前幾天出現，就從那天開始提醒
+        if (d < addDays(dd, -ap)) continue;
+      }
+      else if (!isDue(t, d) || has('done', t.id, ds) || has('skipped', t.id, ds)) continue;
+      D.reminded[t.id] = ds; changed = true; fireReminder(t);
+    }
+    if (changed) save();
+  } catch (e) { logError('tick：' + (e.stack || e)); }
+}
+
+// ───────── AI 金鑰與引導視窗 ─────────
+const AISTUDIO_URL = 'https://aistudio.google.com/apikey';
+// Google 的金鑰有舊格式（AIza…）和新格式（AQ.…）
+const KEY_RE = /(AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_\-.]{20,})/;
+const KEY_RE_FULL = /^(AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_\-.]{20,})$/;
+function getKey() {
+  const sec = D.secret || {};
+  if (!sec.gemini) return '';
+  try {
+    if (sec.enc) return safeStorage.decryptString(Buffer.from(sec.gemini, 'base64'));
+    return Buffer.from(sec.gemini, 'base64').toString('utf8');
+  } catch (e) { logError('讀金鑰失敗：' + e); return ''; }
+}
+function setKey(k) {
+  if (!k) { delete D.secret; save(); send({ kind: 'refresh' }); return; }
+  const enc = safeStorage.isEncryptionAvailable();
+  D.secret = { enc, gemini: enc ? safeStorage.encryptString(k).toString('base64') : Buffer.from(k, 'utf8').toString('base64') };
+  save(); send({ kind: 'refresh' });
+}
+let guideWin = null, clipTimer = null, lastClip = '', checking = false;
+function sendGuide(ev) { if (guideWin && !guideWin.isDestroyed()) guideWin.webContents.send('ev', ev); }
+function openGuide() {
+  shell.openExternal(AISTUDIO_URL);
+  if (guideWin) { guideWin.show(); return; }
+  const wa = screen.getPrimaryDisplay().workArea, W = 350, H = Math.min(560, wa.height - 40);
+  guideWin = new BrowserWindow({ width: W, height: H, x: wa.x + 20, y: wa.y + wa.height - H - 20, frame: false, transparent: true,
+    backgroundColor: '#00000000', hasShadow: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+    alwaysOnTop: true, skipTaskbar: false, title: '設定 AI 小幫手', icon: ICON, show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+  guideWin.setAlwaysOnTop(true, 'screen-saver');
+  guideWin.loadFile(path.join(__dirname, 'guide.html'));
+  guideWin.once('ready-to-show', () => guideWin.showInactive());
+  guideWin.on('closed', () => { guideWin = null; clearInterval(clipTimer); clipTimer = null; });
+  try { lastClip = clipboard.readText(); } catch (e) { lastClip = ''; }
+  clearInterval(clipTimer);
+  clipTimer = setInterval(checkClip, 700);
+}
+async function checkClip() {
+  if (checking) return;
+  let t = ''; try { t = clipboard.readText(); } catch (e) { return; }
+  if (t === lastClip) return;
+  lastClip = t;
+  const m = KEY_RE.exec((t || '').trim());
+  if (!m) return;
+  checking = true;
+  sendGuide({ kind: 'keyFound' });
+  const r = await AI.testKey(m[0]);
+  checking = false;
+  if (r.ok) {
+    setKey(m[0]);
+    try { clipboard.writeText(''); } catch (e) {}
+    clearInterval(clipTimer); clipTimer = null;
+    sendGuide({ kind: 'keyOk' });
+    setTimeout(() => { if (guideWin) guideWin.close(); showWindow(); send({ kind: 'msg', text: 'AI 小幫手設定好了！新增任務時可以用一句話' }); }, 2600);
+  } else sendGuide({ kind: 'keyBad', msg: r.msg });
+}
+
+// ───────── 雲端同步（資料在主程式，Firebase 連線在畫面那邊） ─────────
+const SYNC_KEYS = ['tasks', 'done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted'];
+let applying = false, syncTimer = null;
+function syncPayload() {
+  const o = {};
+  for (const k of SYNC_KEYS) o[k] = D[k] || (k === 'tasks' ? [] : {});
+  return JSON.parse(JSON.stringify(o));
+}
+const hashOf = o => crypto.createHash('sha1').update(JSON.stringify(o)).digest('hex');
+function markDirty() {
+  if (applying || !D.cloud || !D.cloud.uid) return;
+  const h = hashOf(syncPayload());
+  if (h === D.cloud.hash) return;
+  D.cloud.dirty = true;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => send({ kind: 'syncNeeded' }), 1200);
+}
+function clearUserData() {
+  try { if (fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, path.join(DATA_DIR, 'backup', `before-switch-${Date.now()}.json`)); } catch (e) {}
+  D.tasks = []; for (const k of SYNC_KEYS) if (k !== 'tasks') D[k] = {};
+}
+// 兩邊都有改：合併（任務看修改時間，刪除看刪除紀錄，打勾紀錄合在一起）
+function mergeRemote(r) {
+  const del = { ...(r.deleted || {}), ...(D.deleted || {}) };
+  for (const [id, t] of Object.entries(r.deleted || {})) if ((D.deleted || {})[id] < t || !(D.deleted || {})[id]) del[id] = t;
+  const byId = new Map();
+  for (const t of (r.tasks || [])) byId.set(t.id, t);
+  for (const t of (D.tasks || [])) { const o = byId.get(t.id); if (!o || (t.mtime || 0) >= (o.mtime || 0)) byId.set(t.id, t); }
+  D.tasks = [...byId.values()].filter(t => !del[t.id] || (t.mtime || 0) > del[t.id]);
+  D.deleted = del;
+  for (const k of ['done', 'skipped', 'moved']) {
+    const out = { ...(r[k] || {}) };
+    for (const [id, l] of Object.entries(D[k] || {})) out[id] = [...new Set([...(out[id] || []), ...l])].slice(-120);
+    D[k] = out;
+  }
+  for (const k of ['doneAt', 'reminded', 'promoteAsked', 'snooze']) D[k] = { ...(r[k] || {}), ...(D[k] || {}) };
+}
+function applyRemote(r, mode) {
+  applying = true;
+  try {
+    if (mode === 'merge') mergeRemote(r);
+    else for (const k of SYNC_KEYS) D[k] = r[k] != null ? r[k] : (k === 'tasks' ? [] : {});
+    D.cloud.rev = r.rev || 0;
+    if (D.tasks.length) D.firstRun = false;
+    const h = hashOf(syncPayload());
+    const remoteHash = hashOf((() => { const o = {}; for (const k of SYNC_KEYS) o[k] = r[k] != null ? r[k] : (k === 'tasks' ? [] : {}); return o; })());
+    D.cloud.hash = h;
+    D.cloud.dirty = mode === 'merge' && h !== remoteHash;
+    save();
+  } finally { applying = false; }
+  send({ kind: 'refresh' });
+  return { ok: true, dirty: D.cloud.dirty };
+}
+
+// ───────── 自動更新（GitHub Releases） ─────────
+let updateReady = null;
+function setupUpdater() {
+  if (!autoUpdater || !app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', info => {
+    updateReady = info.version;
+    send({ kind: 'update', version: info.version });
+  });
+  autoUpdater.on('error', e => logError('更新：' + (e && e.message || e)));
+  const check = () => autoUpdater.checkForUpdates().catch(e => logError('檢查更新：' + (e && e.message || e)));
+  setTimeout(check, 20000);
+  setInterval(check, 4 * 3600 * 1000);
+}
+
+// ───────── API ─────────
+const API = {
+  state() {
+    let bgs = [];
+    try { bgs = fs.readdirSync(BG_DIR).filter(f => IMG_EXT.includes(path.extname(f).toLowerCase())).sort(); } catch (e) {}
+    const k = getKey();
+    return { settings: S(), view: buildView(), tasks: D.tasks, firstRun: D.firstRun, bgs, bgBase: BG_DIR, version: VERSION, desktop: DESKTOP(), native: true, collapsed,
+      cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty },
+      updateReady,
+      aiOn: !!k, aiMask: k ? k.slice(0, 4) + '••••••' + k.slice(-4) : '' };
+  },
+  startup() {
+    const last = s2d(D.lastSeen);
+    D.lastSeen = d2s(today()); save();
+    if (last && last < today()) {
+      const p = swipePayload(last, 'startup');
+      if (p.cards.length) { SWIPE = { mode: 'startup', date: p.date }; return { swipe: p }; }
+    }
+    return { swipe: null };
+  },
+  init(b) {
+    S().name = (b.name || '').trim();
+    if (b.template === 'tpl' && !D.tasks.length) D.tasks = templateTasks();
+    D.firstRun = false; S().autostart = b.autostart !== false; save(); setAutostart(S().autostart);
+    return { ok: true };
+  },
+  done(b) {
+    const t = task(b.id); if (!t) return { ok: false };
+    const on = !!b.done, k = t.id + '|' + b.occ;
+    mark('done', t.id, b.occ, on);
+    if (on) { D.doneAt[k] = new Date().toISOString(); delete D.snooze[t.id]; } else delete D.doneAt[k];
+    const keys = Object.keys(D.doneAt); if (keys.length > 400) keys.sort((a, c) => D.doneAt[a].localeCompare(D.doneAt[c])).slice(0, keys.length - 300).forEach(x => delete D.doneAt[x]);
+    save(); writeLog(t, on ? '完成' : '取消完成', b.occ);
+    return { ok: true };
+  },
+  task(b) {
+    const t = b.task; const a = blankAction(); Object.assign(a, t.action || {}); t.action = a;
+    t.mtime = Date.now();
+    if (!t.id) { t.id = newId(); t.created = d2s(today()); D.tasks.push(t); }
+    else { const i = D.tasks.findIndex(x => x.id === t.id); if (i >= 0) { if (D.tasks[i].remind !== t.remind) delete D.reminded[t.id]; D.tasks[i] = { ...D.tasks[i], ...t }; } }
+    save(); return { ok: true, id: t.id };
+  },
+  'task/delete'(b) {
+    D.tasks = D.tasks.filter(t => t.id !== b.id);
+    D.deleted[b.id] = Date.now();
+    for (const k of ['done', 'skipped', 'moved', 'snooze', 'reminded']) delete D[k][b.id];
+    save(); return { ok: true };
+  },
+  async open(b) { const t = task(b.id); if (!t) return { ok: false, msg: '找不到任務' }; return doOpen(t, b.date); },
+  test(b) {
+    const a = b.action || {}, d = s2d(b.date) || today();
+    let p = null, want = '';
+    if (a.mode === 'pattern') [p, want] = resolvePattern(a.pattern, d);
+    else if (a.mode === 'latest') [p, want] = latestIn(a.folder, a.filter);
+    else if (a.mode === 'file') { want = expand(a.path, d); p = exists(want) ? want : null; }
+    if (isUrl(want)) return { ok: true, url: true, path: want };
+    return { ok: !!p, path: p || want };
+  },
+  tokenize(b) { return tokenize(b.path); },
+  async pick(b) {
+    let start = (b.start || '').replace('{desktop}', DESKTOP());
+    if (!start || !exists(start)) start = DESKTOP();
+    const r = await dialog.showOpenDialog(win, { defaultPath: start, properties: [b.kind === 'folder' ? 'openDirectory' : 'openFile'] });
+    if (r.canceled || !r.filePaths.length) return { ok: false };
+    return { ok: true, path: r.filePaths[0] };
+  },
+  snooze(b) { if (b.at) D.snooze[b.id] = b.at; else delete D.snooze[b.id]; save(); return { ok: true }; },
+  settings(b) {
+    const s = S(), old = { ...s };
+    for (const [k, v] of Object.entries(b || {})) if (k in DEFAULT_SETTINGS) s[k] = v;
+    save();
+    if (s.autostart !== old.autostart) setAutostart(s.autostart);
+    if (s.onTop !== old.onTop && win) win.setAlwaysOnTop(!!s.onTop);
+    if ((s.width !== old.width || s.heightPct !== old.heightPct) && win && !collapsed) win.setBounds(expandedBounds());
+    return { ok: true };
+  },
+  folder(b) { const p = { bg: BG_DIR, data: DATA_DIR }[b.which]; if (p) shell.openPath(p); return { ok: true }; },
+  'swipe/check'(b) { const p = swipePayload(today(), b.mode || 'manual'); SWIPE = { mode: p.mode, date: p.date }; return { swipe: p.cards.length ? p : null }; },
+  'quick/add'(b) {
+    const text = String(b.text || '').trim().slice(0, 120);
+    if (!text) return { ok: false };
+    const r = AI.ruleParse(text, today());
+    const t = mkTask(text, 'once', { date: d2s(today()), quick: true, days: [], remind: r.remind || '' });
+    D.tasks.push(t); save();
+    return { ok: true, id: t.id };
+  },
+  'promote/check'() {
+    const p = promotePayload();
+    if (!p.cards.length) return { swipe: null };
+    for (const c of p.cards) D.promoteAsked[c.id] = p.date;
+    save();
+    return { swipe: p };
+  },
+  async 'swipe/finish'(b) {
+    if (b.mode === 'promote') { const r = await promote(b.decisions); SWIPE = { mode: null }; return { ok: true, mode: 'promote', ...r }; }
+    applyDecisions(b.date || d2s(today()), b.decisions);
+    const mode = b.mode || SWIPE.mode;
+    if (b.date === d2s(today())) APPROVED = d2s(today());
+    SWIPE = { mode: null };
+    if (mode === 'close') setTimeout(reallyQuit, 350);
+    return { ok: true, mode };
+  },
+  async 'ai/parse'(b) {
+    const text = String(b.text || '').trim();
+    if (!text) return { ok: false, msg: '請先打一句話' };
+    const rule = AI.ruleParse(text, today());
+    const key = getKey();
+    if (!key) return { ok: true, source: 'rule', result: rule };
+    try { return { ok: true, source: 'ai', result: await AI.aiParse(text, key, today()) }; }
+    catch (e) { logError('AI：' + e.message); return { ok: true, source: 'rule', result: rule, warn: 'AI 這次沒回應（' + e.message + '），先用規則填' }; }
+  },
+  async 'ai/setKey'(b) {
+    const k = String(b.key || '').trim().replace(/\s/g, '');
+    if (!KEY_RE_FULL.test(k)) return { ok: false, msg: '這看起來不像 Gemini 金鑰（應該是 AIza 或 AQ. 開頭的一長串）' };
+    const t = await AI.testKey(k);
+    if (!t.ok) return t;
+    setKey(k); return { ok: true };
+  },
+  'ai/clearKey'() { setKey(''); return { ok: true }; },
+  'ai/guide'() { openGuide(); return { ok: true }; },
+  'ai/openPage'() { shell.openExternal(AISTUDIO_URL); return { ok: true }; },
+  'ai/guideClose'() { if (guideWin) guideWin.close(); return { ok: true }; },
+  'cloud/bind'(b) {
+    if (D.cloud.uid && D.cloud.uid !== b.uid) { clearUserData(); D.cloud.hash = ''; D.cloud.rev = 0; }
+    Object.assign(D.cloud, { uid: b.uid, name: b.name, role: b.role, localOnly: false });
+    if (b.name) S().name = b.name;
+    applying = true; try { save(); } finally { applying = false; }
+    return { ok: true, empty: !D.tasks.length };
+  },
+  'cloud/unbind'() {
+    clearUserData();
+    D.cloud = { device: D.cloud.device };
+    D.firstRun = true;
+    applying = true; try { save(); } finally { applying = false; }
+    return { ok: true };
+  },
+  'cloud/localOnly'() { D.cloud.localOnly = true; applying = true; try { save(); } finally { applying = false; } return { ok: true }; },
+  'cloud/payload'() {
+    const p = syncPayload();
+    return { payload: p, rev: D.cloud.rev || 0, dirty: !!D.cloud.dirty, hash: hashOf(p), device: D.cloud.device };
+  },
+  'cloud/pushed'(b) {
+    D.cloud.rev = b.rev;
+    if (hashOf(syncPayload()) === b.hash) { D.cloud.hash = b.hash; D.cloud.dirty = false; }
+    else setTimeout(() => send({ kind: 'syncNeeded' }), 500);
+    applying = true; try { save(); } finally { applying = false; }
+    return { ok: true };
+  },
+  'cloud/apply'(b) { return applyRemote(b.data || {}, b.mode); },
+  'update/install'() {
+    if (!autoUpdater || !updateReady) return { ok: false };
+    quitting = true; save();
+    setImmediate(() => autoUpdater.quitAndInstall(true, true));
+    return { ok: true };
+  },
+  async 'update/check'() {
+    if (!autoUpdater || !app.isPackaged) return { ok: false, msg: '開發版不檢查更新' };
+    try { const r = await autoUpdater.checkForUpdates(); const v = r && r.updateInfo && r.updateInfo.version;
+      return { ok: true, latest: v, current: VERSION, newer: !!v && v !== VERSION }; }
+    catch (e) { return { ok: false, msg: '檢查失敗：' + (e.message || e) }; }
+  },
+  'swipe/cancel'() { SWIPE = { mode: null }; return { ok: true }; },
+  window(b) {
+    if (b.action === 'collapse') setCollapsed(true);
+    else if (b.action === 'expand') setCollapsed(false);
+    else if (b.action === 'quit') return requestQuit();
+    else if (b.action === 'tabDrag') tabDrag(b.on);
+    else if (b.action === 'resetPos') { S().pos = null; S().tabY = null; save(); if (win) win.setBounds(collapsed ? collapsedBounds() : expandedBounds()); }
+    return { ok: true };
+  },
+};
+ipcMain.handle('api', async (e, name, body) => {
+  const key = String(name || '').replace(/^\/?api\//, '');
+  const fn = API[key];
+  if (!fn) return { ok: false, msg: 'no api ' + key };
+  try { return await fn(body || {}); }
+  catch (err) { logError(key + '：' + (err.stack || err)); return { ok: false, msg: '程式出錯了，已記錄在 error.log' }; }
+});
+ipcMain.handle('bgUrl', (e, f) => require('url').pathToFileURL(path.join(BG_DIR, path.basename(f))).href);
+
+// ───────── 啟動 ─────────
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+else {
+  app.on('second-instance', () => showWindow());
+  app.whenReady().then(() => {
+    load();
+    if (!D.cloud) D.cloud = {};
+    if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');
+    ensureStartMenuShortcut();
+    setTimeout(() => AI.warmUp(getKey()), 4000);   // 先問好要用哪個模型，第一次按「幫我填」就比較快
+    if (D.firstRun === false) setAutostart(S().autostart);
+    createWindow();
+    buildTray();
+    setupUpdater();
+    setInterval(tick, 20000);
+    setTimeout(tick, 3000);
+    if (process.env.DL_SHOT) runShots(process.env.DL_SHOT);
+  });
+  app.on('window-all-closed', () => {});
+  app.on('before-quit', () => { quitting = true; });
+}
+
+// 開發測試用：自動截圖
+async function runShots(dir) {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const js = c => win.webContents.executeJavaScript(c, true);
+  const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
+  await wait(6000); await shot('k1-login');
+  await js(`document.querySelector('#lgN').value='王小明'; document.querySelector('#lgB').value='1986'; document.querySelector('#lgGo').click()`); await wait(2500); await shot('k2-err');
+  await js(`document.querySelector('#lgLocal').click()`); await wait(1500); await shot('k3-welcome');
+  await js(`document.querySelector('#wcGo') && document.querySelector('#wcGo').click()`); await wait(1000);
+  await js(`closeModal(); document.querySelector('#bGear').click()`); await wait(700); await shot('k4-settings');
+  await js(`openMembers()`); await wait(1500); await shot('k5-members');
+  quitting = true; app.exit(0);
+}
