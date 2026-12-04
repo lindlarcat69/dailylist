@@ -1133,6 +1133,12 @@ async function drawMembers(){
 
 window.dl.onEvent(async e => {
   if (e.kind==='syncNeeded') pushNow();
+  if (e.kind==='updating'){ if (document.body.classList.contains('collapsed')) await expand();
+    modal(`<div class="ct">⬇ 正在更新到 v${esc(e.version)}</div><div class="cs">下載好會自動重新打開，大約一分鐘，不用做任何事</div>
+      <div class="bar" style="margin:4px 0"><i id="upBar" style="width:2%"></i></div><div class="hint" id="upPct" style="text-align:center">準備下載…</div>`); }
+  if (e.kind==='updatingProgress'){ const b=$('#upBar'); if (b){ b.style.width=e.percent+'%'; $('#upPct').textContent=`已下載 ${e.percent}%`; } }
+  if (e.kind==='updatingRestart'){ const p=$('#upPct'); if (p) p.textContent='下載完成，馬上重新打開…'; const b=$('#upBar'); if (b) b.style.width='100%'; }
+  if (e.kind==='updatingFailed'){ if ($('#upBar')){ closeModal(); toast('這次更新沒成功，下次打開會再試', true); } }
   if (e.kind==='update') toast(`新版本 ${e.version} 已經下載好了，下次打開清單會自動更新（也可以到齒輪按「立刻更新」）`);
   if (e.kind==='swipe'){ await expand(); openSwipe(e); }
   if (e.kind==='remind'){ await expand(); openRemind(e.task); load(); }

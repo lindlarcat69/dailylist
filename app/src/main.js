@@ -682,18 +682,25 @@ function applyRemote(r, mode, dedupe) {
 
 // ───────── 自動更新（GitHub Releases） ─────────
 let updateReady = null;
+let startupWindow = true;   // 剛打開的這段時間發現新版：直接更新並自動重開
 function setupUpdater() {
   if (!autoUpdater || !app.isPackaged) return;
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  setTimeout(() => { startupWindow = false; }, 3 * 60 * 1000);
+  autoUpdater.on('update-available', info => { if (startupWindow) send({ kind: 'updating', version: info.version }); });
+  autoUpdater.on('download-progress', p => { if (startupWindow) send({ kind: 'updatingProgress', percent: Math.round(p.percent || 0) }); });
   autoUpdater.on('update-downloaded', info => {
     updateReady = info.version;
-    send({ kind: 'update', version: info.version });
+    if (startupWindow) {
+      send({ kind: 'updatingRestart', version: info.version });
+      setTimeout(() => { quitting = true; save(); autoUpdater.quitAndInstall(true, true); }, 1500);
+    } else send({ kind: 'update', version: info.version });
   });
-  autoUpdater.on('error', e => logError('更新：' + (e && e.message || e)));
+  autoUpdater.on('error', e => { logError('更新：' + (e && e.message || e)); send({ kind: 'updatingFailed' }); });
   const check = () => autoUpdater.checkForUpdates().catch(e => logError('檢查更新：' + (e && e.message || e)));
-  setTimeout(check, 20000);
-  setInterval(check, 4 * 3600 * 1000);
+  setTimeout(check, 1500);              // 一打開就檢查
+  setInterval(check, 4 * 3600 * 1000);  // 之後每 4 小時（下載好會在關掉清單時安裝）
 }
 
 // ───────── API ─────────
@@ -914,6 +921,6 @@ async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
   await wait(5000);
-  await win.webContents.executeJavaScript(`closeModal(); Cloud.current=()=>({uid:'a',site:'林口'}); Cloud.listMembers=async()=>[{uid:'a',name:'黃杰',site:'林口',role:'admin',active:true},{uid:'b',name:'王小明',site:'林口',role:'member',active:true},{uid:'c',name:'陳美玲',site:'青山',role:'member',active:true},{uid:'d',name:'朋友',site:'其他',role:'member',active:false}]; openMembers(); 1`, true); await wait(900); await shot('mb');
+  send({ kind: 'updating', version: '4.0.6' }); await wait(500); send({ kind: 'updatingProgress', percent: 63 }); await wait(500); await shot('up');
   quitting = true; app.exit(0);
 }
