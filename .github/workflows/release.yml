@@ -22,6 +22,14 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - name: 建立版本標籤
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git tag "v$v" 2>/dev/null || true
+          git push origin "v$v" 2>/dev/null || true
       - name: 打包並上傳到 Releases
         run: npm run dist
         env:
