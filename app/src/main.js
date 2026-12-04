@@ -487,7 +487,15 @@ function requestQuit() {
   if (shouldBlock() && requestSwipe('close')) return { asked: true };
   setTimeout(reallyQuit, 700); return { asked: false };
 }
-function reallyQuit() { quitting = true; save(); app.quit(); }
+function reallyQuit() {
+  quitting = true;
+  // 沒勾「記住我」：關掉時把這台電腦上的清單清掉（資料都在雲端）
+  if (D.cloud && D.cloud.uid && D.cloud.remember === false && !D.cloud.dirty) {
+    clearUserData(); D.cloud = { device: D.cloud.device }; D.firstRun = true;
+  }
+  applying = true; try { save(); } finally { applying = false; }
+  app.quit();
+}
 
 function buildTray() {
   tray = new Tray(nativeImage.createFromPath(ICON));
@@ -686,7 +694,8 @@ const API = {
     try { bgs = fs.readdirSync(BG_DIR).filter(f => IMG_EXT.includes(path.extname(f).toLowerCase())).sort(); } catch (e) {}
     const k = getKey();
     return { settings: S(), view: buildView(), tasks: D.tasks, firstRun: D.firstRun, bgs, bgBase: BG_DIR, version: VERSION, desktop: DESKTOP(), native: true, collapsed,
-      cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty },
+      cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty,
+        remember: D.cloud.remember !== false, lastName: S().lastLoginName || '' },
       updateReady,
       aiOn: !!k, aiMask: k ? k.slice(0, 4) + '••••••' + k.slice(-4) : '' };
   },
@@ -804,6 +813,8 @@ const API = {
   'cloud/bind'(b) {
     if (D.cloud.uid && D.cloud.uid !== b.uid) { clearUserData(); D.cloud.hash = ''; D.cloud.rev = 0; }
     Object.assign(D.cloud, { uid: b.uid, name: b.name, role: b.role, localOnly: false });
+    if ('remember' in b) D.cloud.remember = b.remember !== false;
+    if (b.name) S().lastLoginName = b.name;
     if (b.name) S().name = b.name;
     applying = true; try { save(); } finally { applying = false; }
     return { ok: true, empty: !D.tasks.length };
@@ -811,6 +822,7 @@ const API = {
   'cloud/unbind'() {
     clearUserData();
     D.cloud = { device: D.cloud.device };
+    D.firstRun = true;
     D.firstRun = true;
     applying = true; try { save(); } finally { applying = false; }
     return { ok: true };

@@ -983,7 +983,9 @@ async function pushNow(){
 }
 async function cloudStart(){
   const m = Cloud.current(); if (!m) return;
-  await api('/api/cloud/bind', { uid:m.uid, name:m.name, role:m.role||'member' });
+  const bind = { uid:m.uid, name:m.name, role:m.role||'member' };
+  if (CS.remember !== undefined) bind.remember = CS.remember;
+  await api('/api/cloud/bind', bind);
   try{
     const remote = await Cloud.startSync();
     const local = await api('/api/cloud/payload');
@@ -1008,26 +1010,27 @@ function openLogin(msg){
   modal(`<div class="login-logo">✓</div>
     <div class="ct">登入每日工作清單</div>
     <div class="cs">${esc(window.Cloud ? Cloud.SITE : '')}據點　用你的名字和生日登入</div>
-    <div><span class="lab">名字</span><input class="inp" id="lgN" placeholder="例如：王小明"></div>
+    <div><span class="lab">名字</span><input class="inp" id="lgN" placeholder="例如：王小明" value="${esc((S&&S.cloud&&S.cloud.lastName)||'')}"></div>
     <div><span class="lab">生日（8 碼）</span><input class="inp" id="lgB" inputmode="numeric" maxlength="8" placeholder="例如：19860312"></div>
+    <label class="cb" style="justify-content:center"><input type="checkbox" id="lgR" checked> 記住我（下次打開自動登入）</label>
     <div class="err" id="lgE">${esc(msg||'')}</div>
     <button class="btn pri" id="lgGo" style="flex:none;height:46px">登入</button>
     <button class="btn" id="lgLocal" style="flex:none;height:38px;background:transparent;font-size:.87rem">先不登入，只用這台電腦</button>`);
   const go = async () => {
-    const n=$('#lgN').value, b=$('#lgB').value.trim(), btn=$('#lgGo');
+    const n=$('#lgN').value, b=$('#lgB').value.trim(), btn=$('#lgGo'); CS.remember=$('#lgR').checked;
     btn.disabled=true; btn.textContent='登入中…'; $('#lgE').textContent='';
-    try { await Cloud.login(n,b); closeModal(); await afterLogin(); }
+    try { await Cloud.login(n,b,CS.remember); closeModal(); await afterLogin(); }
     catch(e){
-      if (e.bootstrap){ btn.disabled=false; btn.textContent='登入'; return askBootstrap(n,b); }
+      if (e.bootstrap){ btn.disabled=false; btn.textContent='登入'; return askBootstrap(n,b,CS.remember); }
       $('#lgE').textContent=e.message; btn.disabled=false; btn.textContent='登入';
     }
   };
   $('#lgGo').onclick=go;
   $('#lgB').onkeydown=e=>{ if(e.key==='Enter') go(); };
   $('#lgLocal').onclick=async()=>{ await api('/api/cloud/localOnly'); closeModal(); await load(); afterReady(); };
-  setTimeout(()=>$('#lgN').focus(), 300);
+  setTimeout(()=>{ const n=$('#lgN'); (n && n.value ? $('#lgB') : n).focus(); }, 300);
 }
-function askBootstrap(n,b){
+function askBootstrap(n,b,remember){
   modal(`<div class="ct">建立管理者帳號</div>
     <div class="cs">系統裡還沒有任何帳號。<br>要用「${esc(n)}」和這個生日建立<b>第一個帳號（管理者）</b>嗎？<br>之後其他人的帳號由管理者新增。</div>
     <div class="err" id="bsE"></div>
@@ -1035,7 +1038,7 @@ function askBootstrap(n,b){
     <button class="btn" id="bsNo" style="flex:none;height:38px;background:transparent">返回</button>`);
   $('#bsNo').onclick=()=>openLogin();
   $('#bsGo').onclick=async()=>{ const btn=$('#bsGo'); btn.disabled=true; btn.textContent='建立中…';
-    try{ await Cloud.createAdmin(n,b); closeModal(); toast('管理者帳號建好了！'); await afterLogin(); }
+    try{ await Cloud.createAdmin(n,b,remember!==false); closeModal(); toast('管理者帳號建好了！'); await afterLogin(); }
     catch(e){ $('#bsE').textContent=e.message; btn.disabled=false; btn.textContent='建立，我是管理者'; } };
 }
 async function afterLogin(){ await cloudStart(); afterReady(); }
@@ -1103,6 +1106,7 @@ window.dl.onEvent(async e => {
     const m = await Cloud.ready();
     if (m && !m.offline) { await cloudStart(); afterReady(); }
     else if (m && m.offline) { setSync('off'); afterReady(); }      // 之前登入過、現在沒網路：先用這台的資料
+    else if (S.cloud.uid && S.cloud.remember === false) { await api('/api/cloud/unbind'); await load(); if (S.collapsed) await expand(); openLogin(); }
     else if (S.cloud.uid) { afterReady(); setTimeout(()=>toast('登入過期了，請到齒輪重新登入，才能同步', true), 2500); }
     else { if (S.collapsed) await expand(); openLogin(); }
   }

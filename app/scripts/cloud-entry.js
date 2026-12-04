@@ -2,7 +2,7 @@
 import { initializeApp, deleteApp } from 'firebase/app';
 import {
   getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut,
-  onAuthStateChanged, setPersistence, browserLocalPersistence,
+  onAuthStateChanged, setPersistence, browserLocalPersistence, browserSessionPersistence,
 } from 'firebase/auth';
 import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
@@ -76,8 +76,9 @@ const Cloud = {
       });
     });
   },
-  async login(name, birthday) {
+  async login(name, birthday, remember = true) {
     name = cleanName(name);
+    await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
     if (!name) throw new Error('請輸入名字');
     if (!validBirthday(birthday)) throw new Error('生日請打 8 碼，例如 19860312');
     try {
@@ -97,8 +98,9 @@ const Cloud = {
       throw new Error(errText(e));
     }
   },
-  async createAdmin(name, birthday) {
+  async createAdmin(name, birthday, remember = true) {
     name = cleanName(name);
+    await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
     if (!validBirthday(birthday)) throw new Error('生日請打 8 碼，例如 19860312');
     let cr;
     try { cr = await createUserWithEmailAndPassword(auth, nameToEmail(name), birthday); }
