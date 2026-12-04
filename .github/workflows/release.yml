@@ -22,15 +22,26 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      - name: 建立版本標籤
+      - name: 建立版本標籤和草稿發布
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v=$(node -p "require('./package.json').version")
+          node scripts/notes.js
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git tag "v$v" 2>/dev/null || true
           git push origin "v$v" 2>/dev/null || true
-      - name: 打包並上傳到 Releases
+          gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --draft --title "v$v" --notes-file release-notes.md
+      - name: 打包並上傳安裝程式
         run: npm run dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 正式發布
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          gh release edit "v$v" --draft=false --latest

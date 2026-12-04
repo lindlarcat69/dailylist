@@ -1,7 +1,7 @@
 {
   "name": "dailylist-app",
   "productName": "每日工作清單",
-  "version": "4.0.2",
+  "version": "4.0.3",
   "description": "每日工作清單",
   "author": "DailyList",
   "main": "src/main.js",
@@ -73,7 +73,7 @@
         "provider": "github",
         "owner": "lindlarcat69",
         "repo": "dailylist",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ],
     "releaseInfo": {
