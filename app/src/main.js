@@ -914,6 +914,6 @@ async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
   await wait(5000);
-  await win.webContents.executeJavaScript(`closeModal(); void askFirstSync(12, 5); 1`, true); await wait(700); await shot('fs');
+  await win.webContents.executeJavaScript(`closeModal(); Cloud.current=()=>({uid:'a',site:'林口'}); Cloud.listMembers=async()=>[{uid:'a',name:'黃杰',site:'林口',role:'admin',active:true},{uid:'b',name:'王小明',site:'林口',role:'member',active:true},{uid:'c',name:'陳美玲',site:'青山',role:'member',active:true},{uid:'d',name:'朋友',site:'其他',role:'member',active:false}]; openMembers(); 1`, true); await wait(900); await shot('mb');
   quitting = true; app.exit(0);
 }

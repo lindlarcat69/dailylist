@@ -17,7 +17,8 @@ const CONFIG = {
   messagingSenderId: '370545909484',
   appId: '1:370545909484:web:c33b607303b0648ed1cfc9',
 };
-const SITE = '林口';
+const SITE = '林口';   // 第一個管理者的據點
+const SITES = ['林口', '崇光', '青山', '成功', '蘆洲', '新埔', '其他'];
 const DOMAIN = 'dailylist-linkou.app';
 
 const app = initializeApp(CONFIG);
@@ -59,7 +60,8 @@ async function bootstrapDone() {
 }
 
 const Cloud = {
-  SITE,
+  SITE, SITES,
+  site() { return (me && me.site) || SITE; },
   on(h) { handlers = { ...handlers, ...h }; },
   current() { return me; },
   /** 等 Firebase 確認目前的登入狀態 */
@@ -122,9 +124,10 @@ const Cloud = {
   async listMembers() {
     const qs = await getDocs(collection(db, 'members'));
     return qs.docs.map(d => ({ uid: d.id, ...d.data(), createdAt: null }))
-      .sort((a, b) => (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.name.localeCompare(b.name, 'zh-Hant'));
+      .sort((a, b) => SITES.indexOf(a.site) - SITES.indexOf(b.site) || (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.name.localeCompare(b.name, 'zh-Hant'));
   },
-  async addMember(name, birthday, role = 'member') {
+  async addMember(name, birthday, role = 'member', site = SITE) {
+    if (!SITES.includes(site)) site = '其他';
     name = cleanName(name);
     if (!name) throw new Error('請輸入名字');
     if (!validBirthday(birthday)) throw new Error('生日請打 8 碼，例如 19860312');
@@ -135,14 +138,14 @@ const Cloud = {
       let cr;
       try { cr = await createUserWithEmailAndPassword(a2, nameToEmail(name), birthday); }
       catch (e) { throw new Error(errText(e)); }
-      await setDoc(doc(db, 'members', cr.user.uid), { name, site: SITE, role, active: true, createdAt: serverTimestamp() });
+      await setDoc(doc(db, 'members', cr.user.uid), { name, site, role, active: true, createdAt: serverTimestamp() });
       await signOut(a2);
       return cr.user.uid;
     } finally { deleteApp(tmp).catch(() => {}); }
   },
   async setMember(uid, patch) {
     const ok = {};
-    for (const k of ['active', 'role']) if (k in patch) ok[k] = patch[k];
+    for (const k of ['active', 'role', 'site']) if (k in patch) ok[k] = patch[k];
     await updateDoc(doc(db, 'members', uid), ok);
   },
 

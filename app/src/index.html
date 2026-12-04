@@ -706,7 +706,7 @@ function openSettings(){
   const c=S.cloud||{};
   sheet('設定', `
     <div class="qa" style="gap:6px">${c.uid
-      ? `<div class="set"><div>👤 ${esc(c.name)}${c.role==='admin'?'（管理者）':''}<small>${esc(window.Cloud?Cloud.SITE:'')}據點・${esc(syncLabel()||'☁')}・資料存在雲端，換電腦登入也看得到</small></div></div>
+      ? `<div class="set"><div>👤 ${esc(c.name)}${c.role==='admin'?'（管理者）':''}<small>${esc(window.Cloud?Cloud.site():'')}・${esc(syncLabel()||'☁')}・資料存在雲端，換電腦登入也看得到</small></div></div>
          <div class="line">${c.role==='admin'?'<button class="mini pri" id="stMembers" style="flex:1">管理成員</button>':''}<button class="mini" id="stLogout" style="flex:1">登出</button></div>`
       : `<div class="set"><div>👤 還沒登入<small>現在資料只存在這台電腦</small></div></div><button class="mini pri" id="stLogin">登入</button>`}</div>
     ${S.updateReady?`<button class="mini pri" id="stUpd">新版本 ${esc(S.updateReady)} 已下載，立刻更新</button>`:''}
@@ -1051,7 +1051,7 @@ function askFirstSync(nLocal, nRemote){
 function openLogin(msg){
   modal(`<div class="login-logo">✓</div>
     <div class="ct">登入每日工作清單</div>
-    <div class="cs">${esc(window.Cloud ? Cloud.SITE : '')}據點　用你的名字和生日登入</div>
+    <div class="cs">用你的名字和生日登入</div>
     <div><span class="lab">名字</span><input class="inp" id="lgN" placeholder="例如：王小明" value="${esc((S&&S.cloud&&S.cloud.lastName)||'')}"></div>
     <div><span class="lab">生日（8 碼）</span><input class="inp" id="lgB" inputmode="numeric" maxlength="8" placeholder="例如：19860312"></div>
     <label class="cb" style="justify-content:center"><input type="checkbox" id="lgR" checked> 記住我（下次打開自動登入）</label>
@@ -1110,19 +1110,23 @@ async function drawMembers(){
   try { list = await Cloud.listMembers(); } catch(e){ $('#mbBody').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
   const meId = Cloud.current() && Cloud.current().uid;
   $('#mbBody').innerHTML = `
-    <div class="qa"><span class="lab">新增成員（${esc(Cloud.SITE)}）</span>
+    <div class="qa"><span class="lab">新增成員</span>
+      <select class="inp" id="mbS">${Cloud.SITES.map(x=>`<option value="${x}" ${x===Cloud.site()?'selected':''}>${x==='其他'?'其他（不屬於任何據點）':x+'據點'}</option>`).join('')}</select>
       <input class="inp" id="mbN" placeholder="名字，例如：王小明">
       <input class="inp" id="mbB" inputmode="numeric" maxlength="8" placeholder="生日 8 碼，例如：19860312（也是他的密碼）">
       <label class="cb"><input type="checkbox" id="mbA"> 也設成管理者（可以新增、停用別人）</label>
       <button class="mini pri" id="mbGo">新增</button><div class="err" id="mbE" style="text-align:left"></div></div>
     <span class="lab" style="margin:4px 0 0">目前 ${list.length} 人</span>
-    ${list.map(m=>`<div class="mrow ${m.active===false?'off':''}"><span class="mn">${esc(m.name)}</span>
+    ${list.map((m,i)=>`${i===0||list[i-1].site!==m.site?`<span class="lab" style="margin:6px 0 0">${esc(m.site||'其他')}</span>`:''}<div class="mrow ${m.active===false?'off':''}"><span class="mn">${esc(m.name)}</span>
+      <select class="sb" data-ms="${m.uid}" style="height:30px;border:none" title="改據點">${Cloud.SITES.map(x=>`<option ${x===(m.site||'其他')?'selected':''}>${x}</option>`).join('')}</select>
       ${m.role==='admin'?'<span class="tag">管理者</span>':''}${m.active===false?'<span class="tag" style="background:#FBE3DC;color:#8A2F17">已停用</span>':''}
       ${m.uid===meId?'<span class="hint">（你）</span>':`<button class="sb" data-mt="${m.uid}" data-on="${m.active!==false?'0':'1'}">${m.active!==false?'停用':'恢復'}</button>`}</div>`).join('')}
     <div class="hint">登入方式：名字＋8 碼生日。停用的人登不進來，資料會保留，可以隨時恢復。</div>`;
   $('#mbGo').onclick=async()=>{ const b=$('#mbGo'); b.disabled=true; b.textContent='新增中…'; $('#mbE').textContent='';
-    try{ await Cloud.addMember($('#mbN').value, $('#mbB').value.trim(), $('#mbA').checked?'admin':'member'); toast('新增好了'); drawMembers(); }
+    try{ await Cloud.addMember($('#mbN').value, $('#mbB').value.trim(), $('#mbA').checked?'admin':'member', $('#mbS').value); toast('新增好了'); drawMembers(); }
     catch(e){ $('#mbE').textContent=e.message; b.disabled=false; b.textContent='新增'; } };
+  $('#mbBody').querySelectorAll('[data-ms]').forEach(sel=>sel.onchange=async()=>{
+    try{ await Cloud.setMember(sel.dataset.ms,{site:sel.value}); toast('已改成 '+sel.value); drawMembers(); }catch(e){ toast(e.message,true); } });
   $('#mbBody').querySelectorAll('[data-mt]').forEach(b=>b.onclick=async()=>{
     try{ await Cloud.setMember(b.dataset.mt,{active:b.dataset.on==='1'}); drawMembers(); }catch(e){ toast(e.message,true); } });
 }
