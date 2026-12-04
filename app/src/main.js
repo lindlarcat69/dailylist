@@ -696,7 +696,7 @@ const API = {
     return { settings: S(), view: buildView(), tasks: D.tasks, firstRun: D.firstRun, bgs, bgBase: BG_DIR, version: VERSION, desktop: DESKTOP(), native: true, collapsed,
       cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty,
         remember: D.cloud.remember !== false, lastName: S().lastLoginName || '' },
-      updateReady,
+      updateReady, seenVersion: S().seenVersion || '',
       aiOn: !!k, aiMask: k ? k.slice(0, 4) + '••••••' + k.slice(-4) : '' };
   },
   startup() {
@@ -810,6 +810,7 @@ const API = {
   'ai/guide'() { openGuide(); return { ok: true }; },
   'ai/openPage'() { shell.openExternal(AISTUDIO_URL); return { ok: true }; },
   'ai/guideClose'() { if (guideWin) guideWin.close(); return { ok: true }; },
+  seen(b) { S().seenVersion = b.v || VERSION; applying = true; try { save(); } finally { applying = false; } return { ok: true }; },
   'cloud/bind'(b) {
     if (D.cloud.uid && D.cloud.uid !== b.uid) { clearUserData(); D.cloud.hash = ''; D.cloud.rev = 0; }
     Object.assign(D.cloud, { uid: b.uid, name: b.name, role: b.role, localOnly: false });
@@ -896,13 +897,8 @@ else {
 // 開發測試用：自動截圖
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const js = c => win.webContents.executeJavaScript(c, true);
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
-  await wait(6000); await shot('k1-login');
-  await js(`document.querySelector('#lgN').value='王小明'; document.querySelector('#lgB').value='1986'; document.querySelector('#lgGo').click()`); await wait(2500); await shot('k2-err');
-  await js(`document.querySelector('#lgLocal').click()`); await wait(1500); await shot('k3-welcome');
-  await js(`document.querySelector('#wcGo') && document.querySelector('#wcGo').click()`); await wait(1000);
-  await js(`closeModal(); document.querySelector('#bGear').click()`); await wait(700); await shot('k4-settings');
-  await js(`openMembers()`); await wait(1500); await shot('k5-members');
+  await wait(5000); await shot('w1');
+  await win.webContents.executeJavaScript(`closeModal(); openChangelog()`, true); await wait(700); await shot('w2');
   quitting = true; app.exit(0);
 }

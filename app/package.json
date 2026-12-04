@@ -1,14 +1,14 @@
 {
   "name": "dailylist-app",
   "productName": "每日工作清單",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "description": "每日工作清單",
   "author": "DailyList",
   "main": "src/main.js",
   "scripts": {
     "build:cloud": "esbuild scripts/cloud-entry.js --bundle --format=iife --target=chrome120 --minify --outfile=src/cloud.js",
     "start": "npm run build:cloud && electron .",
-    "dist": "npm run build:cloud && electron-builder --win --x64 --publish always"
+    "dist": "npm run build:cloud && node scripts/notes.js && electron-builder --win --x64 --publish always"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
@@ -75,6 +75,9 @@
         "repo": "dailylist",
         "releaseType": "release"
       }
-    ]
+    ],
+    "releaseInfo": {
+      "releaseNotesFile": "release-notes.md"
+    }
   }
 }

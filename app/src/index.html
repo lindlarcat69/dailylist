@@ -271,6 +271,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 <div id="tab" title="點一下打開；按住可以上下拖"><i class="grip"></i><span>工作清單</span><b id="tabN">0</b><i class="grip"></i></div>
 
 <script src="cloud.js"></script>
+<script src="changelog.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -716,6 +717,7 @@ function openSettings(){
     <div><span class="lab">清單高度 <span id="stHV">${s.heightPct}%</span></span><input type="range" id="stH" min="40" max="100" step="5" value="${s.heightPct}"></div>
     <button class="mini" id="stPos">清單位置回到右上角</button>
     <button class="mini" id="stTour">再看一次新手導覽</button>
+    <button class="mini" id="stLog">更新紀錄（每一版改了什麼）</button>
     <div class="set"><div>背景圖片<small>${S.bgs.length?`資料夾裡有 ${S.bgs.length} 張`:'「背景圖片」資料夾是空的'}</small></div>${sw('stBg', s.bgOn)}</div>
     <div class="set"><div>多張圖片時，幾秒換一張</div><select class="inp" id="stBgI" style="width:110px;height:36px">${[10,30,60,300,900].map(v=>`<option value="${v}" ${+s.bgInterval===v?'selected':''}>${v<60?v+' 秒':(v/60)+' 分鐘'}</option>`).join('')}</select></div>
     <button class="mini" id="stBgF">打開「背景圖片」資料夾</button>
@@ -760,6 +762,7 @@ function openSettings(){
     if(r.ok){ await load(); openSettings(); toast('AI 小幫手設定好了！'); } else toast(r.msg||'這把金鑰不能用',true); };
   const gd=$('#stGuide'); if(gd) gd.onclick=()=>{ closeSheet(); api('/api/ai/guide'); };
   $('#stData').onclick=()=>api('/api/folder',{which:'data'});
+  $('#stLog').onclick=()=>openChangelog();
   $('#stTour').onclick=()=>{ closeSheet(); setTimeout(startTour, 380); };
   $('#stQuit').onclick=async()=>{ closeSheet(); await api('/api/window',{action:'quit'}); };
 }
@@ -860,6 +863,24 @@ function openWelcome(){
     $('#wcT').classList.toggle('open', mode==='tpl'); });
   setTimeout(()=>$('#wcN').focus(), 300);
   $('#wcGo').onclick=async()=>{ await api('/api/init',{name:$('#wcN').value, template:mode, autostart:$('#wcA').checked}); closeModal(); await load(); setTimeout(askTour, 350); };
+}
+
+/* ── 更新紀錄 ── */
+const vNum = v => String(v||'0').split('.').map(Number).reduce((a,n)=>a*1000+(n||0),0);
+const logHtml = list => list.map(e=>`<div><b style="font-weight:500">v${esc(e.v)}</b> <span class="hint">${esc(e.date||'')}</span>
+  <ul style="margin:6px 0 0;padding-left:20px;font-size:.9rem;color:var(--ink2);line-height:1.7">${e.items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></div>`).join('');
+function openChangelog(){ sheet('更新紀錄', logHtml(window.CHANGELOG||[]), ''); }
+async function showWhatsNew(){
+  if (S.firstRun){ await api('/api/seen',{v:S.version}); return false; }
+  const seen = S.settings.seenVersion || S.seenVersion || '4.0.0';   // 還沒有這個功能的舊版，當作是從 4.0.0 更新上來
+  if (vNum(seen) >= vNum(S.version)) return false;
+  const news = (window.CHANGELOG||[]).filter(e => vNum(e.v) > vNum(seen) && vNum(e.v) <= vNum(S.version));
+  await api('/api/seen',{v:S.version});
+  if (!news.length) return false;
+  modal(`<div class="ct">🎉 已更新到 v${esc(S.version)}</div><div class="cs">這次更新了這些：</div>
+    <div style="display:flex;flex-direction:column;gap:12px">${logHtml(news)}</div>
+    <button class="btn pri" id="wnOk" style="flex:none;height:44px">知道了</button>`);
+  return new Promise(res => $('#wnOk').onclick = () => { closeModal(); res(true); });
 }
 
 /* ── 新手導覽 ── */
@@ -1046,6 +1067,7 @@ let readyDone=false;
 async function afterReady(){
   if (readyDone) return; readyDone=true;
   await load();
+  await showWhatsNew();
   if (S.firstRun) openWelcome();
   else { const st = await api('/api/startup'); if (st.swipe){ if (S.collapsed) await expand(); openSwipe(st.swipe); } else checkPromote(); }
 }
