@@ -49,7 +49,7 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
 .empty{position:absolute;left:0;right:0;top:220px;text-align:center;color:var(--ink3);font-size:1.15rem;line-height:1.9;pointer-events:none}
 
 /* ── 便條紙 ── */
-.note{position:absolute;width:224px;height:206px;padding:24px 16px 13px;transform:rotate(var(--r,0deg));cursor:grab;touch-action:none;
+.note{position:absolute;width:224px;height:232px;padding:24px 16px 13px;transform:rotate(var(--r,0deg));cursor:grab;touch-action:none;
   background:linear-gradient(180deg,var(--p1) 0%,var(--p2) 100%);
   box-shadow:0 1px 1px rgba(0,0,0,.08),0 4px 9px -3px rgba(60,40,0,.28),0 14px 18px -14px rgba(60,40,0,.35);
   display:flex;flex-direction:column;gap:5px;transition:opacity .25s,filter .25s}
@@ -64,8 +64,22 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
 .note .tt{font-size:1.14rem;font-weight:700;line-height:1.32;color:#241C0C;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;word-break:break-all}
 .note .cd{font-size:.86rem;line-height:1.42;color:rgba(36,28,12,.78);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;word-break:break-all}
 .note .tg{font-size:.72rem;color:#2F5684;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.note .ft{margin-top:auto;display:flex;align-items:center;gap:5px;min-width:0}
-.note .by{font-size:.68rem;color:rgba(40,30,10,.55);margin-left:auto;white-space:nowrap}
+.note .ft{margin-top:auto;display:flex;flex-direction:column;gap:5px;min-width:0;padding-right:18px}
+.note .stps{display:flex;gap:5px;height:17px;overflow:hidden;flex-wrap:wrap}
+.note .who{margin-left:auto;font-size:.7rem;color:rgba(40,30,10,.6);white-space:nowrap;font-weight:600}
+.note.two .tt{-webkit-line-clamp:2}.note.two .cd{-webkit-line-clamp:2}
+.seals{display:flex;gap:4px;height:27px;overflow:hidden;flex-wrap:wrap;align-items:center;padding-left:1px}
+.seal{flex:none;width:21px;height:25px;border:1.6px solid rgba(196,44,24,.85);color:rgba(196,44,24,.92);border-radius:4px;font-size:.6rem;font-weight:800;
+  writing-mode:vertical-rl;display:flex;align-items:center;justify-content:center;line-height:1.02;letter-spacing:-.04em;transform:rotate(var(--sr,0deg));background:rgba(255,255,255,.28);font-family:"DFKai-SB","BiauKai","KaiTi","Microsoft JhengHei UI",serif}
+.pop .seal{width:26px;height:31px;font-size:.74rem}
+.rd{display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:8px}
+.rd span{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:rgba(40,30,10,.7)}
+.sec{margin-top:16px;padding-top:12px;border-top:1px dashed rgba(60,45,0,.2)}
+.sec b{font-size:.88rem}
+.chg{background:rgba(255,255,255,.55);border-radius:10px;padding:9px 12px;font-size:.86rem;line-height:1.6;margin-top:8px}
+.chg small{color:var(--ink3);display:block;margin-bottom:2px}
+.chg del{color:#9A3A22;text-decoration:line-through;opacity:.8}.chg ins{text-decoration:none;color:#1F6F5C;font-weight:600}
+
 .stp{font-size:.66rem;border:1.5px solid rgba(178,58,28,.75);color:rgba(178,58,28,.9);border-radius:5px;padding:0 4px;transform:rotate(-4deg);font-weight:700;white-space:nowrap}
 .note .fr{position:absolute;right:-8px;top:-10px;background:#E0492B;color:#fff;font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:99px;box-shadow:0 2px 6px rgba(160,40,20,.35);transform:rotate(4deg)}
 .note .mc{position:absolute;left:8px;top:6px;font-size:.66rem;color:var(--accent);font-weight:700}
@@ -180,7 +194,7 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const api = (n, b) => window.dl.api(n, b);
-const W = 1400, NW = 224, NH = 206;
+const W = 1400, NW = 224, NH = 232;
 const CATS = [['採購','#2E7D4F','g'],['活動需求','#7A4BB0','v'],['報修','#B23A1C','p'],['廚房品項','#B66A00','o'],['行政','#2F5684','b'],['其他','#6B6458','y']];
 const COLORS = [['y','黃'],['g','綠'],['b','藍'],['p','粉紅'],['o','橘'],['v','紫']];
 const catOf = c => CATS.find(x => x[0] === c) || CATS[5];
@@ -241,7 +255,7 @@ function matches(n){
   return true;
 }
 // 沒有位置的便條：找空位
-function slot(i){ const cols = 5; return { x: 40 + (i % cols) * 268, y: 44 + Math.floor(i / cols) * 248 }; }
+function slot(i){ const cols = 5; return { x: 40 + (i % cols) * 268, y: 44 + Math.floor(i / cols) * 272 }; }
 function posOf(n, idx){
   if (POS[n.id]) return POS[n.id];
   if (n.x != null && n.y != null) return { x: n.x, y: n.y, rot: n.rot || 0 };
@@ -252,14 +266,18 @@ function stamps(n){
   for (const c of Object.values(n.confirms || {})) { const k = c.site || '其他'; by[k] = by[k] || { at: '', n: 0 }; by[k].n++; if (c.at > by[k].at) by[k].at = c.at; }
   return Object.entries(by).sort((a,b)=>a[1].at<b[1].at?1:-1).slice(0,3).map(([s,v]) => `<span class="stp">${esc(s)} ${md(v.at)}${v.n>1?'×'+v.n:''}</span>`).join('');
 }
+// 已閱印章：名字的後兩個字，越左邊越早看
+const sealName = nm => { const a = [...String(nm || '').trim()]; return a.slice(-2).join('') || '?'; };
+const readList = n => Object.entries(n.reads || {}).filter(([u]) => u !== n.author).map(([u, r]) => ({ u, ...r })).sort((a, b) => a.at < b.at ? -1 : 1);
+const sealHtml = (r, i) => `<span class="seal" style="--sr:${((i * 7) % 9) - 4}deg" title="${esc(r.name)} ${mdhm(r.at)} 看過">${esc(sealName(r.name))}</span>`;
 function noteHtml(n){
-  const [cat, col] = catOf(n.cat), mine = B.me && (n.confirms||{})[B.me.uid];
+  const [cat, col] = catOf(n.cat), mine = B.me && (n.confirms||{})[B.me.uid], rs = readList(n), st = stamps(n);
   return `<i class="tape"></i>${mine?'<span class="mc">✓ 我確認過</span>':''}
-    <div class="ct"><b style="--c:${col}"></b>${esc(cat)}</div>
+    <div class="ct"><b style="--c:${col}"></b>${esc(cat)}<span class="who">${esc(n.authorName||'')}</span></div>
     <div class="tt">${esc(n.title)}</div>
     ${n.cond?`<div class="cd">${esc(n.cond)}</div>`:''}
     ${(n.tags||[]).length?`<div class="tg">${n.tags.map(t=>'#'+esc(t)).join(' ')}</div>`:''}
-    <div class="ft">${stamps(n)}<span class="by">${esc(n.authorName||'')}</span></div>
+    <div class="ft">${st?`<div class="stps">${st}</div>`:''}${rs.length?`<div class="seals" title="已閱">${rs.map(sealHtml).join('')}</div>`:''}</div>
     ${B.fresh.includes(n.id)?`<span class="fr">✏ ${esc(n.updatedByName)}改過</span>`:''}`;
 }
 function draw(){
@@ -271,7 +289,7 @@ function draw(){
     if (!el) { el = document.createElement('div'); el.dataset.id = n.id; cv.appendChild(el); bindNote(el); }
     if (ui.drag && ui.drag.id === n.id) return;
     const p = posOf(n, i), ok = matches(n);
-    el.className = `note ${colorOf(n)} ${ok ? '' : 'hide'}`;
+    el.className = `note ${colorOf(n)} ${ok ? '' : 'hide'} ${n.cond && (readList(n).length || Object.keys(n.confirms||{}).length) ? 'two' : ''}`;
     el.style.left = p.x + 'px'; el.style.top = p.y + 'px'; el.style.setProperty('--r', (p.rot || 0) + 'deg'); el.style.zIndex = i + 1;
     const h = noteHtml(n); if (el._h !== h) { el.innerHTML = h; el._h = h; }
     if (ok) shown++;
@@ -458,32 +476,42 @@ function pop(html, cls){ const p = $('#pop'); p.className = 'pop ' + (cls || '')
 function closePop(){ $('#scrim').classList.remove('on'); }
 $('#scrim').onclick = e => { if (e.target.id === 'scrim') closePop(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#scrim').classList.contains('on')) closePop(); else $('#drawer').classList.remove('on'); } });
+// 兩個版本差在哪
+const FIELDS = [['title','重點'],['cond','補充'],['cat','分類'],['tags','標籤'],['scope','白板'],['color','顏色']];
+const fv = (k, v) => k === 'tags' ? (v || []).map(t => '#' + t).join(' ') : k === 'scope' ? (v === 'all' ? '公司' : v) : k === 'color' ? ((COLORS.find(c => c[0] === v) || [])[1] || '') : (v || '');
+function diffs(newer, older){
+  const out = [];
+  for (const [k, l] of FIELDS) { const a = fv(k, older[k]), b = fv(k, newer[k]); if (a !== b) out.push(`${l}：${a ? `<del>${esc(a)}</del> → ` : ''}<ins>${esc(b || '（清空）')}</ins>`); }
+  return out;
+}
 function openNote(n){
   if (!n) return;
-  const [cat, col] = catOf(n.cat), u = (B.me || {}).uid, mine = (n.confirms || {})[u];
-  const cf = Object.values(n.confirms || {}).sort((a,b) => a.at < b.at ? 1 : -1);
-  const edited = n.updatedBy && n.updated !== n.created;
+  const [cat, col] = catOf(n.cat), u = (B.me || {}).uid, mine = (n.confirms || {})[u], isAuthor = n.author === u;
+  // 已閱：第一次點開就記下來
+  if (u && !isAuthor && !(n.reads || {})[u]) { n.reads = { ...(n.reads || {}), [u]: { name: B.me.name, site: B.me.site, at: new Date().toISOString() } }; draw(); rpc('readNote', n.id).catch(() => {}); }
+  const cf = Object.values(n.confirms || {}).sort((a,b) => a.at < b.at ? 1 : -1), rs = readList(n);
+  const vers = [{ ...n, at: n.updated, by: n.updatedByName }, ...(n.hist || [])];
+  const edits = []; for (let i = 0; i < vers.length - 1; i++) { const d = diffs(vers[i], vers[i + 1]); if (d.length) edits.push({ by: vers[i].by || '', at: vers[i].at, d }); }
   pop(`<button class="x">✕</button>
-    <div class="meta"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:700"><i style="width:9px;height:9px;border-radius:50%;background:${col}"></i>${esc(cat)}</span><span>${n.scope==='all'?'🏢 公司':'📍 '+esc(n.scope)}</span></div>
-    <h2>${esc(n.title)}</h2>
+    <div class="meta"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:700"><i style="width:9px;height:9px;border-radius:50%;background:${col}"></i>${esc(cat)}</span><span>${n.scope==='all'?'🏢 公司':'📍 '+esc(n.scope)}</span><span style="margin-left:auto">${esc(n.authorName)}（${esc(n.authorSite||'')}）${md(n.created)} 寫的</span></div>
+    <h2 style="margin-top:8px">${esc(n.title)}</h2>
     ${n.cond?`<div class="body">${esc(n.cond)}</div>`:''}
     ${(n.tags||[]).length?`<div style="color:#2F5684;font-size:.9rem">${n.tags.map(t=>'#'+esc(t)).join('　')}</div>`:''}
-    <div class="meta" style="margin-top:14px">${esc(n.authorName)}（${esc(n.authorSite||'')}）${md(n.created)} 寫的${edited?`・✏ ${esc(n.updatedByName)} ${md(n.updated)} 改過`:''}</div>
-    ${cf.length?`<div class="meta" style="margin-top:8px">確認過：${cf.map(c=>`<span class="stp">${esc(c.site||'')} ${md(c.at)}</span> ${esc(c.name)}`).join('　')}</div>`:''}
     <div class="row">
       <button class="btn ${mine?'on':''}" id="pc">${mine?'✓ 我確認過了':'👍 我也確認過'}</button>
-      <button class="btn" id="pe">編輯</button>
-      ${(n.hist||[]).length?`<button class="btn" id="ph">修改紀錄（${n.hist.length}）</button>`:''}
-    </div>`, colorOf(n));
+      <button class="btn" id="pe">${isAuthor ? '✏ 編輯' : '✏ 建議修改'}</button>
+    </div>
+    ${cf.length?`<div class="sec"><b>👍 確認過（${cf.length}）</b><div class="rd">${cf.map(c=>`<span><span class="stp">${esc(c.site||'')} ${md(c.at)}</span>${esc(c.name)}</span>`).join('')}</div></div>`:''}
+    <div class="sec"><b>👀 已閱（${rs.length}）</b>${rs.length?`<div class="rd">${rs.map((r,i)=>`<span>${sealHtml(r,i)}${esc(r.name)} <small>${mdhm(r.at)}</small></span>`).join('')}</div>`:'<div class="meta" style="margin-top:6px">還沒有人看過</div>'}</div>
+    <div class="sec"><b>✏ 修改紀錄（${edits.length}）</b>${edits.length?edits.map(e=>`<div class="chg"><small>${esc(e.by)}　${mdhm(e.at)}</small>${e.d.join('<br>')}</div>`).join(''):'<div class="meta" style="margin-top:6px">還沒有人改過</div>'}</div>`, colorOf(n));
   $('#pc').onclick = async () => { try { await rpc('confirmNote', n.id, !mine); toast(mine ? '已取消確認' : `已蓋章：${(B.me||{}).site||''} ${md(new Date().toISOString())}`); closePop(); } catch (e) { toast('沒存到：' + e.message, true); } };
   $('#pe').onclick = () => openEditor(n);
-  const ph = $('#ph'); if (ph) ph.onclick = () => openHist(n);
 }
 function openEditor(n){
   const E = { title: n.title || '', cond: n.cond || '', cat: n.cat || '', tags: (n.tags || []).slice(), color: n.color || '', scope: n.scope || ui.board };
   const bs = boards();
   pop(`<button class="x">✕</button>
-    <h2 style="font-size:1.2rem">${n.id ? '編輯便條' : `貼一張新便條到「${esc(boardName(E.scope))}」`}</h2>
+    <h2 style="font-size:1.2rem">${!n.id ? `貼一張新便條到「${esc(boardName(E.scope))}」` : n.author === (B.me||{}).uid ? '編輯便條' : '建議修改'}</h2>
     <label class="lab">重點（一句話，會用大字寫在便條上）</label><input class="inp" id="eT" maxlength="80" placeholder="例如：凍番茄改向優良農產叫貨" value="${esc(E.title)}" style="font-size:1.08rem;font-weight:700">
     <label class="lab">條件／補充（選填，多長都可以，便條上放不下會用「…」）</label><textarea class="inp" id="eC" rows="4" maxlength="1000" placeholder="例如：每週三前下單，最少 10 箱">${esc(E.cond)}</textarea>
     <label class="lab">分類</label><div class="cats" id="eK">${CATS.map(([c,col])=>`<button data-k="${c}" style="--c:${col}" class="${E.cat===c?'on':''}"><i></i>${c}</button>`).join('')}</div>
@@ -491,7 +519,7 @@ function openEditor(n){
     <label class="lab">貼在哪個白板</label><select class="inp" id="eB">${bs.map(([k,l])=>`<option value="${esc(k)}">${esc(l)}</option>`).join('')}</select>
     <label class="lab">#標籤（選填，用空白隔開）</label><input class="inp" id="eG" placeholder="例如：凍番茄 優良農產" value="${esc(E.tags.join(' '))}">
     <div class="row" style="justify-content:flex-end"><button class="btn" id="eX">取消</button><button class="btn pri" id="eGo">${n.id ? '儲存' : '貼上去'}</button></div>
-    ${n.id ? '<div class="meta" style="margin-top:10px">改了之後大家都會看到誰改的，原本寫的人會看到紅點，舊的內容會留在「修改紀錄」。</div>' : ''}`, 'form');
+    ${n.id ? `<div class="meta" style="margin-top:10px">${n.author === (B.me||{}).uid ? '改了之後，便條的「修改紀錄」會記下改了什麼。' : `改完會直接更新這張便條，並通知寫的人（${esc(n.authorName||'')}）。改了什麼會記在「修改紀錄」裡。`}</div>` : ''}`, 'form');
   $('#eB').value = E.scope;
   $('#eK').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; E.cat = b.dataset.k; $('#eK').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); if (!E.color) $('#eS').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.s === catOf(E.cat)[2])); };
   $('#eS').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; E.color = b.dataset.s; $('#eS').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
@@ -512,16 +540,9 @@ function openEditor(n){
       }
       await rpc('saveNote', E, n.id || undefined);
       if (E.scope !== ui.board) { ui.board = E.scope; drawTop(); }
-      closePop(); toast(n.id ? '已儲存' : '貼好了！');
+      closePop(); toast(!n.id ? '貼好了！' : n.author === (B.me||{}).uid ? '已儲存' : `改好了，已通知 ${n.authorName || '寫的人'}`);
     } catch (e) { toast('沒存到：' + e.message, true); b.disabled = false; b.textContent = '再試一次'; }
   };
-}
-function openHist(n){
-  const vs = [{ at: n.updated, by: n.updatedByName, title: n.title, cond: n.cond, cat: n.cat, now: true }, ...(n.hist || [])];
-  pop(`<button class="x">✕</button><h2 style="font-size:1.2rem">修改紀錄</h2><div class="meta">由新到舊，最多保留 20 次</div>
-    <div class="hist">${vs.map(v => `<div><small>${v.now ? '現在的版本・' : ''}${esc(v.by || '')} ${mdhm(v.at)}・${esc(v.cat || '')}</small><br><b>${esc(v.title)}</b>${v.cond ? `<br>${esc(v.cond)}` : ''}</div>`).join('')}</div>
-    <div class="row"><button class="btn" id="hb">← 回便條</button></div>`, colorOf(n));
-  $('#hb').onclick = () => openNote(n);
 }
 $('#add').onclick = () => openEditor({ scope: ui.board });
 

@@ -1084,6 +1084,7 @@ const API = {
     save(); return { ok: true, text: x.text };
   },
   'asg/sync'(b) { return asgSync(b); },
+  notify(b) { notify(b.title || '', b.body || ''); return { ok: true }; },
   'board/open'(b) { openBoard(b.prefill); return { ok: true }; },
   'board/notes'(b) { BOARD = { notes: b.notes || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [] }; boardSend({ kind: 'notes', ...BOARD }); return { ok: true }; },
   'board/init'() { const p = boardPrefill; boardPrefill = null; return { ...BOARD, prefill: p }; },
@@ -1232,11 +1233,13 @@ async function runShots(dir) {
   const N = (id, o) => ({ id, author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {}, tags: [], cond: '', scope: 'all', ...o });
   const notesX = 1;
   const notes = [
-    N('n1', { title: '凍番茄改向優良農產叫貨', cond: '每週三前下單，最少 10 箱，送貨時間早上七點前', cat: '採購', tags: ['凍番茄', '優良農產'], author: 'me', authorName: '黃杰', updatedBy: 'x', updated: now, confirms: { x: { name: '小美', site: '林口', at: now }, y: { name: '阿明', site: '崇光', at: y } } }),
+    N('n1', { reads: Object.fromEntries(['王營養師','陳小美','林阿明','張家豪','李淑芬','吳志明','黃大文','劉怡君','蔡宗翰','周佳穎'].map((nm, i) => ['r' + i, { name: nm, site: '林口', at: new Date(Date.now() - (10 - i) * 3600e3).toISOString() }])),
+      hist: [{ at: y, by: '黃杰', title: '凍番茄改向優良農產叫貨', cond: '每週三前下單，最少 8 箱', cat: '採購', tags: ['凍番茄'], scope: 'all' }],
+      title: '凍番茄改向優良農產叫貨', cond: '每週三前下單，最少 10 箱，送貨時間早上七點前', cat: '採購', tags: ['凍番茄', '優良農產'], author: 'me', authorName: '黃杰', updatedBy: 'x', updated: now, confirms: { x: { name: '小美', site: '林口', at: now }, y: { name: '阿明', site: '崇光', at: y } } }),
     N('n2', { title: '冷凍庫門關不緊要報修', cond: '已經通知總務，等廠商回覆', cat: '報修', scope: '林口' }),
     N('n3', { title: '十二月聖誕活動餐點需求', cond: 'ADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFG', cat: '活動需求', tags: ['聖誕節', '一二月'] }),
     N('n4', { title: '月底盤點表要給主任簽名', cat: '行政', color: 'b' }),
-    N('n5', { title: '肉包從下週改 70g', cat: '廚房品項', confirms: { me: { name: '黃杰', site: '林口', at: now } } }),
+    N('n5', { title: '肉包從下週改 70g', cat: '廚房品項', reads: { a: { name: '王營養師', at: y }, b: { name: '陳小美', at: now } }, confirms: { me: { name: '黃杰', site: '林口', at: now } } }),
     N('n6', { title: '新的消毒水放在倉庫左邊第二層', cat: '其他' }),
     N('n7', { title: '舊的公告', cat: '行政', deleted: true, deletedAt: y, deletedByName: '阿明' }),
     N('n8', { title: '崇光：午餐改 11:40 開始', cat: '行政', scope: '崇光' }),
@@ -1268,8 +1271,8 @@ async function runShots(dir) {
   await wait(150); console.log('DBG', await js(`JSON.stringify({open:document.querySelector('#bin').className, drag:__board.ui.drag, press:!!__board.ui.press})`)); await shot('b4');
   M('mouseUp', tx, ty); await wait(330); await shot('b5'); await wait(900);
   await js(`document.querySelector('#bin').click(); 1`); await wait(600); await shot('b6');
-  await js(`document.querySelector('#drawer').classList.remove('on'); __board.openNote(__board.B().notes[2]); 1`); await wait(500); await shot('b7');
-  await js(`__board.openEditor({scope:'all'}); 1`); await wait(500); await shot('b8');
+  await js(`document.querySelector('#drawer').classList.remove('on'); __board.openNote(__board.B().notes[0]); 1`); await wait(500); await shot('b7');
+  await js(`__board.openEditor(__board.B().notes[2]); 1`); await wait(500); await shot('b8');
   console.log('RPC calls seen');
   quitting = true; app.exit(0);
 }

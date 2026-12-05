@@ -255,6 +255,11 @@ const Cloud = {
     if (!me) return;
     await updateDoc(doc(db, 'notes', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField(), ...(pos || {}), z: Date.now() });
   },
+  /** 已閱：第一次點開時記下來（之後再看不會改時間） */
+  async readNote(id) {
+    if (!me) return;
+    await updateDoc(doc(db, 'notes', id), new FieldPath('reads', me.uid), { name: me.name || '', site: me.site || '', at: new Date().toISOString() });
+  },
   /** 只移動位置（不算修改，不留紀錄） */
   async moveNote(id, x, y, rot) { await updateDoc(doc(db, 'notes', id), { x: Math.round(x), y: Math.round(y), rot: rot || 0, z: Date.now() }); },
   async purgeNote(id) { await deleteDoc(doc(db, 'notes', id)); },

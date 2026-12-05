@@ -1003,6 +1003,11 @@ function startNotesWatch(){
     noteDot();
     if ($('#ntList')) drawNotes();
     pushBoard();
+    // 別人改了我寫的便條 → Windows 通知（每次修改只通知一次）
+    let nf = {}; try { nf = JSON.parse(localStorage.getItem('noteNotified')||'{}'); } catch(e){}
+    const first = !localStorage.getItem('noteNotified');
+    for (const n of list) if (noteChanged(n) && nf[n.id] !== n.updated) { nf[n.id] = n.updated; if (!first) api('/api/notify', { title: `✏ ${n.updatedByName} 修改了你的便條`, body: n.title }); }
+    try { localStorage.setItem('noteNotified', JSON.stringify(nf)); } catch(e){}
   }, err => console.warn('便籤：', err));
 }
 function pushBoard(){
@@ -1017,7 +1022,7 @@ function openBoard(prefill){
   api('/api/board/open', { prefill: prefill||null });
 }
 // 白板視窗要做的雲端動作，由這裡（已登入）代為執行
-const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote'];
+const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote'];
 async function doRpc(e){
   let res;
   try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }
