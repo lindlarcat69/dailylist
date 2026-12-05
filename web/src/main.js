@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence,
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache } from 'firebase/firestore';
+import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath } from 'firebase/firestore';
 
 const CONFIG = {
   apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
@@ -80,13 +80,28 @@ function todayItems(U) {
       out.today.push({ t, occ: ds, done: has(U, 'done', t.id, ds), label: t.remind ? '⏰ ' + t.remind : '', overdue: has(U, 'overdue', t.id, ds) });
     }
   }
+  // 別人指派給我的
+  for (const a of ASG || []) {
+    const t = a.task || {}, mine = (a.st || {})[me.uid] || {}, id = 'as_' + a.id;
+    let occ = null, label = '';
+    if (t.freq === 'once') { const dd = s2d(t.date); if (!dd) continue; occ = t.date;
+      const ap = t.appearDays != null && t.appearDays !== '' ? +t.appearDays : null;
+      if (dd > d && ap != null && (dd - d) / 864e5 > ap) { out.later++; continue; }
+      if (dd < d && (mine[occ] || {}).s === 'done') continue;
+      label = dd > d ? `${mdw(dd)} 前` : dd < d ? '已過期限' : '今天';
+    } else if (isDue(t, d)) { occ = ds; label = t.remind ? '⏰ ' + t.remind : ''; } else continue;
+    if (has(U, 'skipped', id, occ)) continue;
+    const done = (mine[occ] || {}).s === 'done' || has(U, 'done', id, occ);
+    out.today.push({ t: { ...t, id }, asg: a.id, occ, done, from: a.from === me.uid ? '' : a.fromName, label: (t.due ? `${t.due} 前　` : '') + label,
+      overdue: !done && ((mine[occ] || {}).s === 'overdue' || has(U, 'overdue', id, occ)) });
+  }
   out.today.sort((a, b) => a.done - b.done);
   out.quick.sort((a, b) => a.done - b.done);
   return out;
 }
 
 // ───── 畫面 ─────
-let me = null, U = null, unsub = null;
+let me = null, U = null, unsub = null, ASG = [], unsubAsg = null;
 const params = new URLSearchParams(location.search);
 function toast(t, bad) { const el = $('#toast'); el.textContent = t; el.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => el.className = '', 2600); }
 
@@ -144,13 +159,13 @@ function render() {
     <p class="muted pad foot">在電腦上打開清單，就能新增、編輯任務</p>`;
   $('#adGo').onclick = addInbox;
   $('#bMenu').onclick = menu;
-  document.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => toggleDone(b.dataset.chk, b.dataset.occ, !b.classList.contains('on')));
+  document.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => b.dataset.asg ? toggleAsg(b.dataset.asg, b.dataset.occ, !b.classList.contains('on')) : toggleDone(b.dataset.chk, b.dataset.occ, !b.classList.contains('on')));
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => delInbox(b.dataset.del));
   if (params.get('add') && !render.focused) { render.focused = true; setTimeout(() => $('#adT').focus(), 200); }
 }
 function rowHtml(i) {
-  return `<div class="row ${i.done ? 'done' : ''}"><button class="chk ${i.done ? 'on' : ''}" data-chk="${i.t.id}" data-occ="${esc(i.occ)}" aria-label="完成"></button>
-    <div class="tx"><span class="nm">${esc(i.t.name)}</span>${i.overdue ? '<small class="late">已逾時</small>' : i.label ? `<small>${esc(i.label)}</small>` : ''}</div></div>`;
+  return `<div class="row ${i.done ? 'done' : ''}"><button class="chk ${i.done ? 'on' : ''}" data-chk="${i.t.id}" data-occ="${esc(i.occ)}" data-asg="${i.asg || ''}" aria-label="完成"></button>
+    <div class="tx"><span class="nm">${esc(i.t.name)}</span>${i.from ? `<small class="asg">👤 ${esc(i.from)} 指派</small>` : ''}${i.overdue ? '<small class="late">已逾時</small>' : i.label ? `<small>${esc(i.label)}</small>` : ''}</div></div>`;
 }
 
 // ───── 寫入：用交易，跟電腦同步不打架 ─────
@@ -188,6 +203,12 @@ async function toggleDone(id, occ, on) {
   } catch (e) { toast('沒存到：' + (e.code || e.message), true); }
 }
 
+async function toggleAsg(id, occ, on) {
+  try {
+    await updateDoc(doc(db, 'assignments', id), new FieldPath('st', me.uid, occ), on ? { s: 'done', at: new Date().toISOString() } : deleteField());
+    if (on) toast('完成！指派的人會收到通知');
+  } catch (e) { toast('沒存到：' + (e.code || e.message), true); }
+}
 function menu() {
   const m = $('#sheet');
   m.innerHTML = `<div class="sheet-in">
@@ -217,6 +238,7 @@ function help() {
 
 onAuthStateChanged(auth, async u => {
   if (unsub) { unsub(); unsub = null; }
+  if (unsubAsg) { unsubAsg(); unsubAsg = null; } ASG = [];
   if (!u) { me = null; U = null; return showLogin(); }
   try {
     const ms = await getDoc(doc(db, 'members', u.uid));
@@ -226,9 +248,11 @@ onAuthStateChanged(auth, async u => {
   $('#app').innerHTML = '<p class="muted pad">讀取中…</p>';
   unsub = onSnapshot(doc(db, 'userData', u.uid), s => { U = s.exists() ? s.data() : {}; render(); },
     e => { $('#app').innerHTML = `<p class="err pad">讀不到資料：${esc(e.code || e.message)}</p>`; });
+  unsubAsg = onSnapshot(query(collection(db, 'assignments'), where('to', 'array-contains', u.uid)),
+    s => { ASG = s.docs.map(x => ({ id: x.id, ...x.data() })); if (U) render(); }, () => {});
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 測試用：不登入直接看畫面
-window.__dlPreview = (m, u) => { me = m; U = u; render(); };
+window.__dlPreview = (m, u, a) => { me = m; U = u; ASG = a || []; render(); };

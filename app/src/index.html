@@ -234,6 +234,17 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .mrow .mn{flex:1;font-size:.95rem}
 .mrow .tag{font-size:.75rem;padding:1px 8px;border-radius:9px;background:var(--accent-soft);color:var(--accent)}
 .mrow.off{opacity:.5}
+.pill.asg{background:#E6EEF8;color:#2F5684}
+.who{display:flex;flex-direction:column;gap:8px;background:rgba(47,86,132,.05);border:1px solid rgba(47,86,132,.14);border-radius:14px;padding:10px 12px}
+.who .chip.on{background:#2F5684;border-color:#2F5684}
+.asc{background:#fff;border:1px solid rgba(60,45,0,.08);border-radius:14px;padding:11px 13px;display:flex;flex-direction:column;gap:7px}
+.asc.late{border-color:#E8B4A6;box-shadow:0 0 0 1px #F3D3CA inset}
+.asc .an{font-size:.98rem;font-weight:600}
+.asc .ppl{display:flex;flex-wrap:wrap;gap:6px}
+.asc .pp{font-size:.8rem;padding:2px 9px;border-radius:9px;background:rgba(60,45,0,.06);color:var(--ink2)}
+.asc .pp.done{background:var(--accent-soft);color:var(--accent)}
+.asc .pp.late{background:#FBE3DC;color:#8A2F17;font-weight:600}
+.asc .acts{display:flex;gap:6px;justify-content:flex-end}
 /* 新手導覽 */
 #tour{position:absolute;inset:0;z-index:8;display:none}
 #tour.on{display:block}
@@ -262,6 +273,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   <header>
     <div class="drag pywebview-drag-region"><div class="hello pywebview-drag-region" id="hello">每日工作清單</div><div class="date pywebview-drag-region" id="date"></div></div>
     <button class="hb" id="bInbox" title="手機傳來的" style="position:relative;display:none"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><b id="inboxN" class="badge"></b></button>
+    <button class="hb" id="bAsg" title="我指派的任務" style="position:relative;display:none"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 11l2 2 4-4"/></svg><b id="asgN" class="badge" style="display:none"></b></button>
     <button class="hb" id="bAdd" title="新增任務"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     <button class="hb" id="bGear" title="設定"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <button class="hb" id="bFold" title="收到旁邊"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -385,6 +397,9 @@ function render(){
   $('#tabN').textContent = Math.max(tn-dn,0);
   const nIn = (S.inbox||[]).length; $('#bInbox').style.display = nIn ? '' : 'none'; $('#inboxN').textContent = nIn;
   $('#tab').classList.toggle('has-inbox', nIn>0);
+  const lateN = (S.sent||[]).filter(a=>a.people.some(p=>p.state==='late')).length;
+  $('#bAsg').style.display = (S.cloud && S.cloud.uid && window.Cloud) ? '' : 'none';
+  $('#asgN').style.display = lateN ? '' : 'none'; $('#asgN').textContent = lateN;
   let h='';
   for (const sec of v.sections){
     const items = sec.items, done = items.filter(i=>i.done).length;
@@ -408,6 +423,7 @@ function taskHtml(it, sec){
   else if (sec!=='deadline' && sec!=='week' && sec!=='later') pills.push(`<span>${esc(it.freq)}</span>`);
   if (it.skipped && !it.done) pills.unshift(`<span class="pill">${it.carriedTo?'移到明天':'今天不用'}</span>`);
   if (it.overdue) pills.unshift(`<span class="pill late">已逾時</span>`);
+  if (it.asg && !it.self) pills.unshift(`<span class="pill asg">👤 ${esc(it.from)}</span>`);
   if (it.remind) pills.push(`<span>⏰ ${esc(it.remind)}</span>`);
   if (it.due) pills.push(`<span>截止 ${esc(it.due)}</span>`);
   if (it.snooze) pills.push(`<span>🔔 ${esc(it.snooze.slice(5).replace('T',' ').replace('-','/'))}</span>`);
@@ -418,7 +434,7 @@ function taskHtml(it, sec){
       ${it.action?`<button class="go" data-a="open">打開</button>`:''}</div>
     <div class="fold"><div class="fi"><div class="more">
       ${it.note?`<div class="note">${esc(it.note)}</div>`:''}
-      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}<button class="sb" data-a="snooze">提醒我…</button><button class="sb" data-a="edit">編輯</button></div>
+      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
     </div></div></div></div>`;
 }
 $('#list').addEventListener('click', async e => {
@@ -484,8 +500,8 @@ function openEditor(t){
   if (!Array.isArray(ED.nths) || !ED.nths.length) ED.nths = ED.nth!=null ? [+ED.nth] : [1];
   if (!Array.isArray(ED.nthWds) || !ED.nthWds.length) ED.nthWds = ED.nthWd!=null ? [+ED.nthWd] : [(new Date().getDay()+6)%7];
   const bt=blankTask(); for (const k of ['interval','monthMode','yearMonth']) if (ED[k]==null) ED[k]=bt[k];
-  sheet(t?'編輯任務':'新增任務', '<div id="edBody" style="display:flex;flex-direction:column;gap:14px"></div>',
-    `${t?'<button class="btn del" id="edDel">刪除</button>':''}<button class="btn" id="edCancel">取消</button><button class="btn pri" id="edSave">儲存</button>`);
+  sheet(ED._asgId?'修改指派':t?'編輯任務':'新增任務', '<div id="edBody" style="display:flex;flex-direction:column;gap:14px"></div>',
+    `${t&&!ED._asgId?'<button class="btn del" id="edDel">刪除</button>':''}<button class="btn" id="edCancel">取消</button><button class="btn pri" id="edSave">儲存</button>`);
   drawEditor();
   $('#edCancel').onclick=closeSheet;
   $('#edSave').onclick=saveEditor;
@@ -565,15 +581,33 @@ function drawEditor(){
   const qa = e.id ? '' : `<div class="qa"><span class="lab">${S.aiOn?'✨ 用一句話說要做什麼，AI 幫你填':'用一句話說要做什麼，幫你填好'}</span>
       <div class="line"><input class="inp" id="qaT" value="${esc(e._qa||'')}" placeholder="例如：下週三前交內部稽核，早上九點提醒我"><button class="mini pri" id="qaGo">幫我填</button></div>
       ${e._qaMsg?`<div class="hint">${e._qaMsg}</div>`:''}${e._tip?`<div class="hint tip">💡 ${esc(e._tip)}</div>`:''}</div>`;
-  box.innerHTML = qa + `
+  const canAsg = !!(window.Cloud && Cloud.current() && S.cloud && S.cloud.uid);
+  const asgOn = Array.isArray(e._to);
+  let who = '';
+  if (canAsg && (!e.id || e._asgId)) {
+    who = `<div class="who"><span class="lab" style="margin:0">誰要做</span>
+      <div class="seg" id="edWho"><button data-who="me" class="${asgOn?'':'on'}">我自己</button><button data-who="asg" class="${asgOn?'on':''}">👥 指派給別人</button></div>`;
+    if (asgOn) {
+      const ms = MEMBERS.list;
+      if (!ms) who += `<div class="hint">讀取成員中…</div>`;
+      else {
+        const meId = Cloud.current().uid; let last = null;
+        who += ms.filter(m=>m.active!==false).map(m=>{ const head = m.site!==last ? `${last!==null?'</div>':''}<span class="hint" style="margin-top:2px">${esc(m.site||'其他')}</span><div class="chips">` : ''; last=m.site;
+          return head + `<button class="chip ${e._to.includes(m.uid)?'on':''}" data-to="${m.uid}">${esc(m.name)}${m.uid===meId?'（我）':''}</button>`; }).join('') + (ms.length?'</div>':'');
+      }
+      who += `<div class="hint">${e._to.length?`已選 ${e._to.length} 人。`:''}對方的清單會出現這件事，到時間一樣會跳提醒卡。他打勾你會收到通知；過了截止時間還沒做，你們兩個都會被通知。</div>`;
+    }
+    who += `</div>`;
+  }
+  box.innerHTML = qa + who + `
     <div><span class="lab">任務名稱</span><input class="inp" id="edName" value="${esc(e.name)}" placeholder="例如：日食材比對"></div>
     <div><span class="lab">多久做一次</span><div class="seg" id="edFreq">${FREQS.map(([k,l])=>`<button data-f="${k}" class="${e.freq===k?'on':''}">${l}</button>`).join('')}</div></div>
     ${freqExtra}
-    <div><span class="lab">提醒時間（到了會在螢幕最上面跳出來）</span>${timePick('edR', e.remind, true)}</div>
+    <div><span class="lab">提醒時間（到了會在右下角跳出提醒卡）</span>${timePick('edR', e.remind, true)}</div>
     <div><span class="lab">截止時間（選填）</span>${timePick('edD', e.due, true)}
       <div class="hint" style="margin-top:4px">截止前 5 分鐘會再提醒最後一次；過了還沒完成，會標成「已逾時」</div></div>
-    <div><span class="lab">按「打開」時要開什麼</span><div class="seg" id="edMode">${MODES.map(([k,l])=>`<button data-m="${k}" class="${a.mode===k?'on':''}">${l}</button>`).join('')}</div></div>
-    ${act}
+    ${asgOn?'':`<div><span class="lab">按「打開」時要開什麼</span><div class="seg" id="edMode">${MODES.map(([k,l])=>`<button data-m="${k}" class="${a.mode===k?'on':''}">${l}</button>`).join('')}</div></div>
+    ${act}`}
     ${isXl?`<label class="cb"><input type="checkbox" id="edAsk" ${a.askDate?'checked':''}> 按下去時先讓我選日期</label>
 `:''}
     <div><span class="lab">備註（選填）</span><textarea class="inp" id="edNote" placeholder="例如：LINE 傳到營養師群組">${esc(e.note)}</textarea></div>`;
@@ -610,7 +644,9 @@ function drawEditor(){
     const c = calendar($('#edCal'), e.date, v=>{ e.date=v; $('#edDateTxt').value=nice(v); });
     $('#edDateTxt').onchange = ev => { const v=parseDateText(ev.target.value); if(v){ e.date=v; ev.target.value=nice(v); c.set(v);} else if(ev.target.value) toast('看不懂這個日期，試試 12/11',true); };
   }
-  $('#edMode').onclick = ev => { const b=ev.target.closest('[data-m]'); if(!b) return; a.mode=b.dataset.m; drawEditor(); };
+  box.querySelectorAll('[data-who]').forEach(b=>b.onclick=()=>{ if (b.dataset.who==='asg'){ if(!asgOn){ e._to=[]; loadMembers(); } } else { if (e._asgId) return toast('這是指派出去的任務，要取消請到 👤 刪掉',true); delete e._to; } drawEditor(); });
+  box.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>{ const u=b.dataset.to; e._to = e._to.includes(u) ? e._to.filter(x=>x!==u) : [...e._to, u]; drawEditor(); });
+  if ($('#edMode')) $('#edMode').onclick = ev => { const b=ev.target.closest('[data-m]'); if(!b) return; a.mode=b.dataset.m; drawEditor(); };
   const p=$('#edPath'); if(p) p.oninput=ev=>a.path=ev.target.value.trim().replace(/^"|"$/g,'');
   const pt=$('#edPat'); if(pt) pt.oninput=ev=>{ a.pattern=ev.target.value; $('#edChips').innerHTML=tokenChips(a.pattern); };
   const fo=$('#edFolder'); if(fo) fo.oninput=ev=>a.folder=ev.target.value.trim().replace(/^"|"$/g,'');
@@ -676,7 +712,18 @@ async function saveEditor(){
   if (e.action.mode==='pattern' && !e.action.pattern){ toast('請先選一個範例檔',true); return; }
   e.name=e.name.trim();
   const out = {...e}; delete out._qa; delete out._qaMsg; delete out._tip;
-  await api('/api/task',{task:out}); closeSheet(); toast('已儲存'); load();
+  if (Array.isArray(e._to)){
+    if (!e._to.length){ toast('請選要指派給誰',true); return; }
+    const names = {}; for (const u of e._to){ const m=(MEMBERS.list||[]).find(x=>x.uid===u); names[u] = m ? m.name : '?'; }
+    const t = {}; for (const k of ['name','note','freq','days','interval','anchor','monthMode','nths','nthWds','monthday','yearMonth','date','appearDays','remind','due']) if (out[k]!==undefined) t[k]=out[k];
+    if (!e._asgId) t.created = iso(new Date());
+    const b=$('#edSave'); b.disabled=true; b.textContent='送出中…';
+    try { await Cloud.assign(t, e._to, names, e._asgId); closeSheet(); toast(e._asgId?'已更新指派':`已指派給 ${Object.values(names).join('、')}`); }
+    catch(err){ toast('沒送出去：'+(err.message||err),true); b.disabled=false; b.textContent='儲存'; }
+    return;
+  }
+  const r = await api('/api/task',{task:out}); if (r && r.ok===false){ toast(r.msg||'沒存到',true); return; }
+  closeSheet(); toast('已儲存'); load();
 }
 
 /* ── 選日期再打開 ── */
@@ -912,7 +959,7 @@ function askTour(){
 const TOUR = [
   { sel:'.drag', t:'這是你的每日清單', p:'它會一直待在桌面旁邊。抓住這一排標題可以拖到你想要的位置。上面會顯示今天完成了幾件。' },
   { sel:'.task .chk', t:'做完了就點圓圈', p:'點一下打勾，再點一次可以取消。每件事幾點做完都會自動記錄下來。' },
-  { sel:'.task .chk', t:'提醒會跳到最上面', p:'設了提醒時間的事，時間到會在螢幕最上面跳出一張卡片：往左滑＝5 分鐘後再提醒，往右滑＝完成。有截止時間的，截止前 5 分鐘會最後提醒一次，過了還沒做會變成「已逾時」。' },
+  { sel:'.task .chk', t:'提醒卡片在右下角', p:'設了提醒時間的事，時間到會在螢幕右下角跳出一張小卡片：往左滑＝5 分鐘後再提醒，往右滑＝完成。有截止時間的，截止前 5 分鐘會最後提醒一次，過了還沒做會變成「已逾時」。' },
   { sel:'.task .tx', t:'點名字可以展開', p:'會看到備註，還有「提醒我…」（選幾分鐘後、明天或任何一天幾點再提醒）和「編輯」。' },
   { sel:'.task .go', t:'「打開」一鍵開檔', p:'設定好之後，按這裡就會打開這件事要用的檔案、資料夾或網址，連「今天日期的檔案」都會自己找。' },
   { sel:'.sec-h', t:'區塊可以收起來', p:'「每日」「有期限」「本週其他」的標題點一下就會收合，再點一次打開。' },
@@ -922,6 +969,8 @@ const TOUR = [
   { sel:'.sec[data-sec="later"] .sec-h', t:'之後才出現', p:'設定「當天才出現」的任務會先放在這裡，點開可以看到哪天出現、也能編輯。' },
   { sel:'.qn', t:'臨時便利貼', p:'突然想到的小事打在這裡按 Enter 就好，例如「等等拿衛生紙」。放超過兩天沒做，會問你要不要變成正式任務。' },
   { sel:'.offrow', t:'下班前', p:'「檢查一下」會把還沒做完的事一張一張拿出來：往右滑＝移到明天，往左滑＝今天不用。「下班了」會先檢查，再關掉清單。關機時也會自動問。' },
+  { sel:'#bAsg', t:'指派任務給別人', p:'新增任務時選「👥 指派給別人」，挑人（可以多選、跨據點），也能設每週五中午這種固定時間。對方清單上會出現，標著 👤 和你的名字。按這個人像可以看每個人做了沒：✓ 完成、⏳ 還沒做、⚠ 過了截止時間。對方打勾你會收到通知，逾時你們兩個都會被通知。' },
+  { sel:'.pill.asg', t:'別人指派給你的', p:'標著 👤 的是別人指派給你的，跟自己的任務一樣打勾、一樣會跳提醒。只有指派的人能修改或刪除。' },
   { sel:'#bInbox', t:'手機傳來的', p:'在手機上記的事，會出現在這個小信封，紅色數字是還沒處理的。點開可以加到便利貼、變成任務或刪掉。' },
   { sel:'#bGear', t:'齒輪：自己調', p:'底色透明度、字大小、清單寬高、背景圖片、開機自動打開、AI 小幫手都在這裡。想在手機上用，按「📱 想在手機上用嗎？」掃 QR Code 就好。不知道怎麼拿 AI 金鑰，按「不知道在哪？點我」會一步一步帶你。' },
   { sel:'#bFold', t:'收到旁邊', p:'按這個會縮成螢幕右邊的一條小把手：點一下就回來，按住可以上下拖到你喜歡的位置。右下角工作列的小圖示按右鍵，也找得到選單。' },
@@ -1043,6 +1092,7 @@ async function cloudStart(){
     else await api('/api/cloud/apply',{data:remote, mode:'replace'});
     CS.started=true; setSync('ok');
   }catch(e){ console.error(e); setSync('off'); }
+  startAsgWatch();
   await load();
 }
 if (window.Cloud){
@@ -1155,6 +1205,49 @@ function openPhone(){
   if (window.QR) window.QR(PHONE_URL).then(svg=>{ const el=$('#qr'); if (el) el.innerHTML=svg; });
 }
 
+/* 指派任務 */
+const MEMBERS = { list:null, at:0 };
+async function loadMembers(){
+  if (MEMBERS.list && Date.now()-MEMBERS.at < 5*60*1000) return MEMBERS.list;
+  try { MEMBERS.list = await Cloud.listMembers(); MEMBERS.at=Date.now(); }
+  catch(e){ MEMBERS.list = MEMBERS.list || []; toast('讀不到成員名單：'+e.message,true); }
+  if (ED && Array.isArray(ED._to) && $('#edBody')) drawEditor();
+  return MEMBERS.list;
+}
+function startAsgWatch(){
+  const m = window.Cloud && Cloud.current(); if (!m) return;
+  Cloud.watchAssignments(async x => {
+    const r = await api('/api/asg/sync', { ...x, uid:m.uid });
+    for (const p of (r.push||[])) Cloud.setAsgStatus(p.id, p.occ, p.s).catch(()=>{});
+    for (const f of (r.fresh||[])) toast(`📋 ${f.from} 指派給你：${f.name}`);
+    if ($('#sheet').classList.contains('on') && $('#asgBody')) { await load(); drawAssign(); }
+  }, err => console.warn('指派：', err));
+}
+function openAssign(){
+  sheet('👤 我指派的任務', '<div id="asgBody" style="display:flex;flex-direction:column;gap:10px"></div>', '<button class="btn pri" id="asgNew">＋ 指派新任務</button>');
+  $('#asgNew').onclick=()=>{ openEditor(null); ED._to=[]; loadMembers(); drawEditor(); };
+  drawAssign();
+}
+function drawAssign(){
+  const list = S.sent||[], box=$('#asgBody'); if (!box) return;
+  const st = { done:'✓', wait:'⏳', late:'⚠' };
+  box.innerHTML = (list.length ? list.map(a=>{ const late=a.people.some(p=>p.state==='late'), dn=a.people.filter(p=>p.state==='done').length;
+    return `<div class="asc ${late?'late':''}"><div class="an">${esc(a.name)}</div>
+      <div class="hint">${esc(a.freq)}${a.remind?`　⏰ ${esc(a.remind)}`:''}${a.due?`　截止 ${esc(a.due)}`:''}</div>
+      ${a.last?`<div class="hint">${esc(a.lastLabel)}：完成 ${dn}/${a.people.length}${a.next?`　下一次 ${esc(a.next)}`:''}</div>
+      <div class="ppl">${a.people.map(p=>`<span class="pp ${p.state}" title="${p.state==='done'?esc(p.at)+' 完成':p.state==='late'?'逾時還沒完成':'還沒完成'}">${st[p.state]} ${esc(p.name)}${p.state==='done'&&p.at?` <small>${esc(p.at.split(' ')[1]||'')}</small>`:''}</span>`).join('')}</div>`
+      : `<div class="hint">還沒到時間${a.next?`，第一次是 ${esc(a.next)}`:''}</div><div class="ppl">${a.people.map(p=>`<span class="pp">${esc(p.name)}</span>`).join('')}</div>`}
+      <div class="acts"><button class="sb" data-ae="${a.id}">修改</button><button class="sb" data-ad="${a.id}" style="color:#8A2F17">刪除</button></div></div>`; }).join('')
+    : `<div class="hint" style="text-align:center;padding:18px 0">還沒有指派任何任務。<br>按下面「＋ 指派新任務」，或在新增任務時選「👥 指派給別人」。</div>`)
+    + `<div class="hint">✓ 完成　⏳ 還沒做　⚠ 過了截止時間還沒做。指派給你的任務，會直接出現在你的清單裡，標著 👤 和指派人的名字。</div>`;
+  box.querySelectorAll('[data-ae]').forEach(b=>b.onclick=()=>{ const a=list.find(x=>x.id===b.dataset.ae); if(!a) return;
+    openEditor({ ...blankTask(), ...a.task, id:'', _asgId:a.id, _to:[...a.to] }); loadMembers(); });
+  box.querySelectorAll('[data-ad]').forEach(b=>b.onclick=async()=>{
+    if (b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='確定刪除？'; return; }
+    try{ await Cloud.unassign(b.dataset.ad); toast('已刪除，大家的清單上也會拿掉'); }catch(e){ toast('刪不掉：'+e.message,true); } });
+}
+$('#bAsg').onclick=openAssign;
+
 /* 成員管理（管理者） */
 async function openMembers(){
   sheet('管理成員', '<div id="mbBody" style="display:flex;flex-direction:column;gap:8px"><div class="hint">讀取中…</div></div>', '');
@@ -1188,6 +1281,7 @@ async function drawMembers(){
 
 window.dl.onEvent(async e => {
   if (e.kind==='syncNeeded') pushNow();
+  if (e.kind==='asgStatus' && window.Cloud && Cloud.current()) Cloud.setAsgStatus(e.id, e.occ, e.s).catch(err=>console.warn(err));
   if (e.kind==='updating'){ if (document.body.classList.contains('collapsed')) await expand();
     modal(`<div class="ct">⬇ 正在更新到 v${esc(e.version)}</div><div class="cs">下載好會自動重新打開，大約一分鐘，不用做任何事</div>
       <div class="bar" style="margin:4px 0"><i id="upBar" style="width:2%"></i></div><div class="hint" id="upPct" style="text-align:center">準備下載…</div>`); }

@@ -28,6 +28,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 指派任務：指派的人和被指派的人看得到；被指派的人只能改自己的完成狀態
+    match /assignments/{id} {
+      allow read: if isMember() && (resource.data.from == request.auth.uid || request.auth.uid in resource.data.to);
+      allow create: if isMember() && request.resource.data.from == request.auth.uid && request.resource.data.to is list;
+      allow update: if isMember() && (
+        (resource.data.from == request.auth.uid && request.resource.data.from == request.auth.uid)
+        || (request.auth.uid in resource.data.to
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st'])
+            && request.resource.data.st.diff(resource.data.st).affectedKeys().hasOnly([request.auth.uid])));
+      allow delete: if isMember() && resource.data.from == request.auth.uid;
+    }
+
     // 每個人自己的清單：只有本人能讀寫
     match /userData/{uid} {
       allow read, write: if isMember() && uid == request.auth.uid;

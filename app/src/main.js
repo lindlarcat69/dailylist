@@ -133,7 +133,10 @@ function backup() {
   } catch (e) { logError('備份失敗：' + e); }
 }
 const S = () => D.settings;
-const task = id => D.tasks.find(t => t.id === id);
+// 指派任務：別人（或自己）指派給我的，從雲端來，不放進個人同步資料
+let ASG = [], SENT = [];
+const allTasks = () => ASG.length ? D.tasks.concat(ASG) : D.tasks;
+const task = id => D.tasks.find(t => t.id === id) || ASG.find(t => t.id === id);
 
 // ───────── 到期 ─────────
 // 每月第幾個星期幾：可以複選（舊資料只有一個 nth / nthWd）
@@ -176,7 +179,7 @@ function mark(kind, id, occ, on = true) {
 const onceOcc = t => t.date || 'once';
 function unfinishedOn(d) {
   const out = [];
-  for (const t of D.tasks) {
+  for (const t of allTasks()) {
     if (t.freq === 'once') {
       const o = onceOcc(t);
       if (t.date === d2s(d) && !has('done', t.id, o) && !has('skipped', t.id, o)) out.push([t, o]);
@@ -210,12 +213,12 @@ function item(t, occ, extra = {}) {
   return Object.assign({ id: t.id, occ, name: t.name, note: t.note || '', done: has('done', t.id, occ), freq: freqLabel(t),
     remind: t.remind || '', action: (a.mode || 'none') !== 'none', actionLabel: actionLabel(t), askDate: !!a.askDate,
     snooze: D.snooze[t.id] || '', forDate: t.forDate || '', skipped: has('skipped', t.id, occ), carriedTo: has('moved', t.id, occ),
-    due: t.due || '', overdue: has('overdue', t.id, occ) && !has('done', t.id, occ) }, extra);
+    due: t.due || '', overdue: has('overdue', t.id, occ) && !has('done', t.id, occ), asg: !!t.asg, from: t.asg ? (t.fromName || '') : '', self: !!t.self }, extra);
 }
 function buildView() {
   const d = today(), mon = addDays(d, -wd(d));
   const daily = [], deadline = [], week = [], quick = [], later = [];
-  for (const t of D.tasks) {
+  for (const t of allTasks()) {
     if (t.freq === 'daily') { if (isDue(t, d)) daily.push(item(t, d2s(d))); }
     else if (t.freq === 'once') {
       const o = onceOcc(t), done = has('done', t.id, o), dd = s2d(t.date);
@@ -304,7 +307,7 @@ function applyDecisions(dateS, decisions) {
   for (const dec of decisions || []) {
     const t = task(dec.id); if (!t) continue;
     if (dec.keep) {
-      if (t.freq === 'once') { t.date = d2s(nd); t.mtime = Date.now(); }
+      if (t.freq === 'once' && !t.asg) { t.date = d2s(nd); t.mtime = Date.now(); }
       else {
         mark('skipped', t.id, dec.occ); mark('moved', t.id, dec.occ);
         const c = JSON.parse(JSON.stringify(t));
@@ -575,7 +578,7 @@ function tick() {
     const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
     if (ds !== lastDaySeen) { lastDaySeen = ds; backup(); APPROVED = null; D.alarm = {}; ALARMS.clear(); sendAlarms(); send({ kind: 'newday' }); }
     let changed = false;
-    for (const t of D.tasks.slice()) {
+    for (const t of allTasks().slice()) {
       // 「提醒我…」設定的單次提醒
       const sz = D.snooze[t.id];
       if (sz && sz <= now) {
@@ -605,6 +608,7 @@ function tick() {
         if (!st.overdue) {
           st.overdue = true; changed = true;
           D.overdue = D.overdue || {}; mark('overdue', t.id, occ, true);
+          if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ, s: 'overdue' });
           showAlarm(alarmCard(t, occ, 'overdue'));
           send({ kind: 'refresh' });
         }
@@ -626,9 +630,105 @@ function tick() {
         showAlarm(alarmCard(t, occ, 'remind'));
       }
     }
+    if (watchSent(d, nowMin)) changed = true;
     if (changed) save();
   } catch (e) { logError('tick：' + (e.stack || e)); }
 }
+
+// ───────── 指派任務 ─────────
+function notify(title, body) {
+  if (!S().toast || !Notification.isSupported()) return;
+  const n = new Notification({ title, body: body || '', icon: ICON, silent: false });
+  n.on('click', () => showWindow()); n.show();
+}
+function buildAsg() {
+  const c = D.asgCache || {}, uid = D.cloud && D.cloud.uid;
+  if (!uid || c.uid !== uid) { ASG = []; SENT = []; return; }
+  ASG = (c.toMe || []).map(a => ({ days: [], monthday: 1, interval: 1, ...a.task, id: 'as_' + a.id, asg: a.id, fromName: a.fromName || '',
+    self: a.from === uid, created: (a.task && a.task.created) || (a.created || '').slice(0, 10) || d2s(today()), action: blankAction() }));
+  SENT = c.sent || [];
+}
+// 這個指派「最近一次該做的日子」和「下一次」
+function asgOccs(t, d) {
+  let last = null, next = null;
+  if (t.freq === 'once') { const dd = s2d(t.date); if (dd) { if (dd <= d) last = t.date; else next = t.date; } return { last, next }; }
+  for (let i = 0; i <= 62; i++) { const x = addDays(d, -i); if (isDue(t, x)) { last = d2s(x); break; } }
+  for (let i = 1; i <= 400; i++) { const x = addDays(d, i); if (isDue(t, x)) { next = d2s(x); break; } }
+  return { last, next };
+}
+function sentView() {
+  const d = today(), ds = d2s(d), nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  return SENT.map(a => {
+    const t = a.task || {}, { last, next } = asgOccs(t, d), due = hm2min(t.due);
+    const people = (a.to || []).map(u => {
+      const s = ((a.st || {})[u] || {})[last];
+      let state = 'wait';
+      if (s && s.s === 'done') state = 'done';
+      else if (last && (last < ds || (last === ds && due != null && nowMin > due))) state = 'late';
+      const at = s && s.at ? new Date(s.at) : null;
+      return { uid: u, name: (a.toNames || {})[u] || '?', state, at: at ? `${md(at)} ${pad(at.getHours())}:${pad(at.getMinutes())}` : '' };
+    }).sort((x, y) => ['late', 'wait', 'done'].indexOf(x.state) - ['late', 'wait', 'done'].indexOf(y.state));
+    return { id: a.id, name: t.name || '', freq: freqLabel(t), remind: t.remind || '', due: t.due || '', note: t.note || '',
+      last: last || '', lastLabel: last ? (last === ds ? '今天' : mdw(s2d(last))) : '', next: next ? mdw(s2d(next)) : '', people, task: t, to: a.to || [], toNames: a.toNames || {} };
+  }).sort((x, y) => (y.people.some(p => p.state === 'late') - x.people.some(p => p.state === 'late')) || (x.last < y.last ? 1 : -1));
+}
+// 我指派出去的：過了截止時間還有人沒完成 → 通知我（每人每次只通知一次）
+function watchSent(d, nowMin) {
+  if (!SENT.length) return false;
+  const ds = d2s(d), uid = D.cloud.uid; let changed = false;
+  D.asgWarned = D.asgWarned || {};
+  for (const a of SENT) {
+    const t = a.task || {}, due = hm2min(t.due);
+    if (due == null || nowMin < due + 1) continue;
+    if (!(t.freq === 'once' ? t.date === ds : isDue(t, d))) continue;
+    const late = [];
+    for (const u of a.to || []) {
+      if (u === uid) continue;
+      const s = ((a.st || {})[u] || {})[ds]; if (s && s.s === 'done') continue;
+      const k = `${a.id}|${u}|${ds}`; if (D.asgWarned[k]) continue;
+      D.asgWarned[k] = 1; changed = true; late.push((a.toNames || {})[u] || '?');
+    }
+    if (late.length) { notify('⚠ 逾時未完成：' + (t.name || ''), `${late.join('、')} 還沒完成（${t.due} 截止）`); send({ kind: 'refresh' }); }
+  }
+  const ks = Object.keys(D.asgWarned); if (ks.length > 400) ks.slice(0, ks.length - 300).forEach(k => delete D.asgWarned[k]);
+  return changed;
+}
+function asgSync(b) {
+  const uid = D.cloud && D.cloud.uid; if (!uid || b.uid !== uid) return { ok: false, push: [] };
+  const prev = D.asgCache && D.asgCache.uid === uid ? D.asgCache : null;
+  D.asgCache = { uid, toMe: b.toMe || [], sent: b.sent || [] };
+  buildAsg();
+  for (const k of [...ALARMS.keys()]) if (k.startsWith('as_') && !ASG.some(t => k.startsWith(t.id + '|'))) ALARMS.delete(k);
+  sendAlarms();
+  const push = [], fresh = [];
+  D.asgSeen = D.asgSeen || {};
+  const recent = iso => iso && (Date.now() - new Date(iso).getTime()) < 3 * 86400000;
+  for (const a of D.asgCache.toMe) {
+    const id = 'as_' + a.id, mine = (a.st || {})[uid] || {};
+    // 別台電腦或手機已經打勾的 → 這台也打勾
+    for (const [occ, v] of Object.entries(mine)) if (v && v.s === 'done' && !has('done', id, occ)) {
+      mark('done', id, occ, true); D.doneAt[id + '|' + occ] = v.at || new Date().toISOString(); dropAlarmsFor(id);
+    }
+    // 這台打勾了、雲端還沒有 → 補送
+    for (const occ of (D.done[id] || [])) if (!mine[occ] || mine[occ].s !== 'done') push.push({ id: a.id, occ, s: 'done' });
+    for (const occ of ((D.overdue || {})[id] || [])) if (!has('done', id, occ) && !mine[occ]) push.push({ id: a.id, occ, s: 'overdue' });
+    if (!D.asgSeen[a.id]) { D.asgSeen[a.id] = Date.now(); if (a.from !== uid && recent(a.created)) fresh.push(a); }
+  }
+  for (const a of fresh) notify(`📋 ${a.fromName || '有人'} 指派給你`, `${(a.task || {}).name || ''}　${freqLabel(a.task || {})}${(a.task || {}).due ? '，' + a.task.due + ' 前' : ''}`);
+  // 我指派出去的：有人剛完成 → 通知我
+  if (prev) for (const a of D.asgCache.sent) {
+    const old = (prev.sent || []).find(x => x.id === a.id); if (!old) continue;
+    for (const [u, m] of Object.entries(a.st || {})) {
+      if (u === uid) continue;
+      for (const [occ, v] of Object.entries(m || {})) if (v && v.s === 'done' && !(((old.st || {})[u] || {})[occ] || {}).s)
+        notify(`✓ ${(a.toNames || {})[u] || '?'} 完成了`, (a.task || {}).name || '');
+    }
+  }
+  applying = true; try { save(); } finally { applying = false; }
+  send({ kind: 'refresh' });
+  return { ok: true, push, fresh: fresh.map(a => ({ from: a.fromName, name: (a.task || {}).name })) };
+}
+
 
 // ───────── AI 金鑰與引導視窗 ─────────
 const AISTUDIO_URL = 'https://aistudio.google.com/apikey';
@@ -785,6 +885,7 @@ const API = {
     return { settings: S(), view: buildView(), tasks: D.tasks, firstRun: D.firstRun, bgs, bgBase: BG_DIR, version: VERSION, desktop: DESKTOP(), native: true, collapsed,
       cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty,
         remember: D.cloud.remember !== false, lastName: S().lastLoginName || '' },
+      sent: sentView(), asgN: ASG.length,
       updateReady, seenVersion: S().seenVersion || '', inbox: D.inbox || [],
       aiOn: !!k, aiMask: k ? k.slice(0, 4) + '••••••' + k.slice(-4) : '' };
   },
@@ -810,17 +911,20 @@ const API = {
     if (on) { D.doneAt[k] = new Date().toISOString(); delete D.snooze[t.id]; } else delete D.doneAt[k];
     const keys = Object.keys(D.doneAt); if (keys.length > 400) keys.sort((a, c) => D.doneAt[a].localeCompare(D.doneAt[c])).slice(0, keys.length - 300).forEach(x => delete D.doneAt[x]);
     if (on) { dropAlarmsFor(t.id); if (D.overdue && D.overdue[t.id]) mark('overdue', t.id, b.occ, false); }
+    if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ: b.occ, s: on ? 'done' : (has('overdue', t.id, b.occ) ? 'overdue' : null) });
     save(); writeLog(t, on ? '完成' : '取消完成', b.occ);
     return { ok: true };
   },
   task(b) {
-    const t = b.task; const a = blankAction(); Object.assign(a, t.action || {}); t.action = a;
+    const t = b.task;
+    if (String(t.id || '').startsWith('as_')) return { ok: false, msg: '這是別人指派的，只有指派的人能改' }; const a = blankAction(); Object.assign(a, t.action || {}); t.action = a;
     t.mtime = Date.now();
     if (!t.id) { t.id = newId(); t.created = d2s(today()); D.tasks.push(t); }
     else { const i = D.tasks.findIndex(x => x.id === t.id); if (i >= 0) { if (D.tasks[i].remind !== t.remind) delete D.reminded[t.id]; D.tasks[i] = { ...D.tasks[i], ...t }; } }
     save(); return { ok: true, id: t.id };
   },
   'task/delete'(b) {
+    if (String(b.id).startsWith('as_')) return { ok: false, msg: '這是別人指派的，只有指派的人能刪' };
     D.tasks = D.tasks.filter(t => t.id !== b.id);
     D.deleted[b.id] = Date.now();
     for (const k of ['done', 'skipped', 'moved', 'snooze', 'reminded']) delete D[k][b.id];
@@ -911,6 +1015,7 @@ const API = {
     }
     save(); return { ok: true, text: x.text };
   },
+  'asg/sync'(b) { return asgSync(b); },
   'alarm/list'() { return { list: [...ALARMS.values()] }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
@@ -918,6 +1023,7 @@ const API = {
     if (b.act === 'snooze') { st.snoozeUntil = Date.now() + 5 * 60 * 1000; dropAlarm(b.key); }
     else if (b.act === 'done') {
       if (t) { mark('done', t.id, card.occ, true); D.doneAt[t.id + '|' + card.occ] = new Date().toISOString();
+        if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ: card.occ, s: 'done' });
         writeLog(t, card.phase === 'overdue' ? '逾時完成' : '完成', card.occ); }
       dropAlarm(b.key); send({ kind: 'refresh' });
     }
@@ -936,7 +1042,7 @@ const API = {
     return { ok: true, empty: !D.tasks.length };
   },
   'cloud/unbind'() {
-    clearUserData();
+    clearUserData(); D.asgCache = null; buildAsg();
     D.cloud = { device: D.cloud.device };
     D.firstRun = true;
     D.firstRun = true;
@@ -1001,6 +1107,7 @@ else {
     load();
     if (!D.cloud) D.cloud = {};
     if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');
+    buildAsg();   // 先用上次存的指派資料，沒網路也看得到
     ensureStartMenuShortcut();
     setTimeout(() => AI.warmUp(getKey()), 4000);   // 先問好要用哪個模型，第一次按「幫我填」就比較快
     if (D.firstRun === false) setAutostart(S().autostart);
@@ -1020,10 +1127,25 @@ async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
   await wait(4000);
-  D.inbox = [{ id: 'i1', text: '下週肉包改 70g', atLabel: '12/5 12:30 從手機' }, { id: 'i2', text: '三點打給大北園問蛋', atLabel: '12/5 12:41 從手機' }];
-  save(); send({ kind: 'refresh' }); await wait(800); await shot('p1');
-  await win.webContents.executeJavaScript(`openInbox(); 1`); await wait(600); await shot('p2');
-  await win.webContents.executeJavaScript(`document.querySelector('[data-as=quick]').click(); 1`); await wait(900); await shot('p3');
-  await win.webContents.executeJavaScript(`closeSheet(); openPhone(); 1`); await wait(900); await shot('p4');
+  const ds = d2s(today()), iso = new Date(Date.now() - 3600e3).toISOString();
+  D.cloud.uid = 'me'; D.cloud.localOnly = true;
+  D.asgCache = { uid: 'me',
+    toMe: [{ id: 'a1', from: 'boss', fromName: '陳經理', to: ['me', 'b'], task: { name: '交成本表', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], remind: '11:00', due: '12:00' }, st: {}, created: iso },
+           { id: 'a2', from: 'me', fromName: '黃杰', to: ['me', 'x'], task: { name: '盤點冷凍庫', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6] }, st: {}, created: iso }],
+    sent: [{ id: 'a2', from: 'me', to: ['me', 'x', 'y'], toNames: { me: '黃杰', x: '小美', y: '阿明' }, task: { name: '盤點冷凍庫', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], due: '08:00' }, st: { x: { [ds]: { s: 'done', at: iso } } } },
+           { id: 'a3', from: 'me', to: ['x'], toNames: { x: '小美' }, task: { name: '月底報表', freq: 'once', date: d2s(addDays(today(), 3)) }, st: {} }] };
+  buildAsg();
+  const r = asgSync({ uid: 'me', toMe: D.asgCache.toMe, sent: D.asgCache.sent });
+  console.log('SYNC', JSON.stringify(r));
+  send({ kind: 'refresh' }); await wait(900);
+  await win.webContents.executeJavaScript(`closeModal(); document.querySelectorAll('.sec').forEach(s=>s.classList.add('open')); 1`); await wait(500); await shot('a1');
+  await win.webContents.executeJavaScript(`openAssign(); 1`); await wait(700); await shot('a2');
+  await win.webContents.executeJavaScript(`Cloud.current=()=>({uid:'me',name:'黃杰'}); MEMBERS.list=[{uid:'me',name:'黃杰',site:'林口'},{uid:'x',name:'小美',site:'林口'},{uid:'y',name:'阿明',site:'林口'},{uid:'z',name:'王大同',site:'崇光'}]; MEMBERS.at=Date.now(); document.querySelector('[data-ae=a2]').click(); 1`); await wait(800); await shot('a3');
+  await win.webContents.executeJavaScript(`closeSheet(); openEditor(null); 1`); await wait(600);
+  await win.webContents.executeJavaScript(`document.querySelector('[data-who=asg]').click(); document.querySelector('[data-to=x]').click(); 1`); await wait(600); await shot('a4');
+  // 被指派的人打勾
+  API.done({ id: 'as_a1', occ: ds, done: true });
+  console.log('TASKDEL', JSON.stringify(API['task/delete']({ id: 'as_a1' })));
+  console.log('SENT', JSON.stringify(sentView().map(a => [a.name, a.people.map(p => p.name + ':' + p.state)])));
   quitting = true; app.exit(0);
 }

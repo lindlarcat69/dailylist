@@ -6,7 +6,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
-  writeBatch, updateDoc, serverTimestamp,
+  writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath,
 } from 'firebase/firestore';
 
 const CONFIG = {
@@ -46,6 +46,7 @@ function errText(e) {
 
 let me = null;             // { uid, name, site, role, active }
 let unsubData = null;
+let unsubAsg = [];
 let lastRev = 0;
 let handlers = { onRemote: null, onMember: null, onStatus: null };
 const status = s => handlers.onStatus && handlers.onStatus(s);
@@ -119,6 +120,7 @@ const Cloud = {
   },
   async logout() {
     if (unsubData) { unsubData(); unsubData = null; }
+    Cloud.stopAssignments();
     await signOut(auth); me = null; lastRev = 0;
   },
 
@@ -173,6 +175,40 @@ const Cloud = {
     lastRev = Math.max(lastRev, payload.rev || 0);
     await setDoc(doc(db, 'userData', me.uid), { ...payload, device, updatedAt: serverTimestamp() });
     return { ok: true, rev: payload.rev };
+  },
+
+  // ───── 指派任務 ─────
+  /** 同時聽「指派給我的」和「我指派出去的」，有變化就呼叫 cb({ toMe, sent }) */
+  watchAssignments(cb, onErr) {
+    Cloud.stopAssignments();
+    if (!me) return;
+    const col = collection(db, 'assignments');
+    const plain = d => { const x = d.data(); return { id: d.id, from: x.from, fromName: x.fromName || '', to: x.to || [], toNames: x.toNames || {},
+      task: x.task || {}, st: x.st || {}, created: x.created || '' }; };
+    let A = null, B = null;
+    const fire = () => { if (A && B) cb({ toMe: A, sent: B }); };
+    const err = e => onErr && onErr(errText(e));
+    unsubAsg = [
+      onSnapshot(query(col, where('to', 'array-contains', me.uid)), s => { A = s.docs.map(plain); fire(); }, err),
+      onSnapshot(query(col, where('from', '==', me.uid)), s => { B = s.docs.map(plain); fire(); }, err),
+    ];
+  },
+  stopAssignments() { for (const u of unsubAsg) try { u(); } catch (e) {} unsubAsg = []; },
+  /** 新增或修改一個指派（id 有給就是修改） */
+  async assign(task, to, toNames, id) {
+    if (!me) throw new Error('請先登入');
+    if (!to.length) throw new Error('請選要指派給誰');
+    const t = JSON.parse(JSON.stringify(task));
+    if (id) { await updateDoc(doc(db, 'assignments', id), { task: t, to, toNames, updatedAt: serverTimestamp() }); return id; }
+    const r = await addDoc(collection(db, 'assignments'), { from: me.uid, fromName: me.name || '', fromSite: me.site || '', to, toNames, task: t,
+      st: {}, created: new Date().toISOString(), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    return r.id;
+  },
+  async unassign(id) { await deleteDoc(doc(db, 'assignments', id)); },
+  /** 被指派的人回報：完成／逾時／取消（s = null） */
+  async setAsgStatus(id, occ, s) {
+    if (!me) return;
+    await updateDoc(doc(db, 'assignments', id), new FieldPath('st', me.uid, occ), s ? { s, at: new Date().toISOString() } : deleteField());
   },
   nameToEmail,
 };
