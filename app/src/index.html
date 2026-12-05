@@ -825,6 +825,7 @@ function openSettings(){
       <button class="mini" id="stGuide">不知道在哪？點我，一步一步帶你拿</button>`}
       <div class="hint">金鑰只存在這台電腦，用的是你自己 Google 帳號的免費額度。輸入的句子會送到 Google 處理，請不要打學生或同事的個資。</div>
     </div>
+    ${S.cloud&&S.cloud.uid?'<div class="hint">☁ 外觀、背景圖片、Gemini 金鑰會跟著你的帳號：換電腦登入會自動帶過來，換別人登入會換成他的。</div>':''}
     <div class="set"><div>🔍 學習模式<small>學會每件事要用哪個檔案，用完會問你做完了沒。只存在這台電腦</small></div>${sw('stLearn', S.learn && S.learn.on)}</div>
     <button class="mini" id="stLearnV">看學習模式學到了什麼</button>
     <div class="set"><div>永遠在最上層<small>不會被其他視窗蓋住</small></div>${sw('stTop', s.onTop)}</div>
@@ -984,6 +985,56 @@ async function showWhatsNew(){
     <div style="display:flex;flex-direction:column;gap:12px">${logHtml(news)}</div>
     <button class="btn pri" id="wnOk" style="flex:none;height:44px">知道了</button>`);
   return new Promise(res => $('#wnOk').onclick = () => { closeModal(); res(true); });
+}
+
+/* ── 個人設定跟著帳號走（金鑰、背景、外觀）── */
+const PF = { busy:false, again:false, remote:[] };
+function shrinkImg(url){
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => {
+    const k = Math.min(1, 1920 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    let q = .82, d = c.toDataURL('image/jpeg', q);
+    while (d.length > 900000 && q > .35) { q -= .1; d = c.toDataURL('image/jpeg', q); }
+    if (d.length > 1000000) { c.width = Math.round(c.width * .6); c.height = Math.round(c.height * .6); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); d = c.toDataURL('image/jpeg', .7); }
+    res(d); }; im.onerror = () => rej(new Error('圖片讀不到')); im.src = url; });
+}
+async function pushPrefs(){
+  if (!(window.Cloud && Cloud.current())) return;
+  if (PF.busy) { PF.again = true; return; } PF.busy = true;
+  try {
+    const p = await api('/api/prefs/payload');
+    for (const b of p.bgs) if (!PF.remote.includes(b.h)) {
+      const f = await api('/api/prefs/bgFile', { h:b.h }); if (!f || !f.ok) continue;
+      await Cloud.saveBg(b.h, b.n, await shrinkImg(f.url)); PF.remote.push(b.h);
+    }
+    for (const h of PF.remote.filter(h => !p.bgs.some(b => b.h === h))) Cloud.delBg(h);
+    PF.remote = p.bgs.map(b => b.h);
+    await Cloud.savePrefs(p, S.cloud.device || '');
+    await api('/api/prefs/pushed');
+  } catch(e){ console.warn('設定上傳失敗：', e); }
+  finally { PF.busy = false; if (PF.again) { PF.again = false; pushPrefs(); } }
+}
+function startPrefs(){
+  if (!(window.Cloud && Cloud.current())) return;
+  let first = true;
+  Cloud.watchPrefs(async (p, pending) => {
+    if (pending) return;
+    const isFirst = first; first = false;
+    if (!p) { if (isFirst) pushPrefs(); return; }          // 雲端還沒有：用這台的
+    PF.remote = (p.bgs || []).map(b => b.h);
+    if (p.dev && p.dev === S.cloud.device) { if (isFirst) pushPrefs(); return; }   // 上次就是這台存的
+    const r = await api('/api/prefs/apply', { p });
+    const need = r.need || [];
+    if (need.length) toast(`正在從雲端帶入你的背景（${need.length} 張）…`);
+    for (let i = 0; i < need.length; i++) {
+      const b = need[i], x = await Cloud.getBg(b.h).catch(() => null), last = i === need.length - 1;
+      if (x && x.d) await api('/api/prefs/bgSave', { h:b.h, n:x.n || b.n, d:x.d, last });
+      else if (last) await api('/api/prefs/pushed');
+    }
+    await load();
+    if (isFirst && (p.k || need.length)) toast('已帶入你帳號的設定' + (p.k ? '、Gemini 金鑰' : '') + (need.length ? '、背景' : ''));
+  }, err => console.warn('設定同步：', err));
 }
 
 /* ── 據點便籤 ── */
@@ -1319,7 +1370,7 @@ async function cloudStart(){
     else await api('/api/cloud/apply',{data:remote, mode:'replace'});
     CS.started=true; setSync('ok');
   }catch(e){ console.error(e); setSync('off'); }
-  startAsgWatch(); startNotesWatch();
+  startAsgWatch(); startNotesWatch(); startPrefs();
   await load();
 }
 if (window.Cloud){
@@ -1510,6 +1561,7 @@ async function drawMembers(){
 window.dl.onEvent(async e => {
   if (e.kind==='syncNeeded') pushNow();
   if (e.kind==='boardWant') pushBoard();
+  if (e.kind==='prefsDirty') pushPrefs();
   if (e.kind==='rpc') doRpc(e);
   if (e.kind==='asgStatus' && window.Cloud && Cloud.current()) Cloud.setAsgStatus(e.id, e.occ, e.s).catch(err=>console.warn(err));
   if (e.kind==='updating'){ if (document.body.classList.contains('collapsed')) await expand();

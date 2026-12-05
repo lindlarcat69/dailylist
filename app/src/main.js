@@ -113,7 +113,7 @@ function load() {
   backup();
 }
 function save() {
-  markDirty();
+  markDirty(); prefsCheck();
   try {
     const tmp = DATA_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(D, null, 1), 'utf8');
@@ -669,7 +669,7 @@ function tick() {
       }
     }
     if (watchSent(d, nowMin)) changed = true;
-    askUpdate();
+    askUpdate(); prefsCheck();
     if (changed) save();
   } catch (e) { logError('tick：' + (e.stack || e)); }
 }
@@ -923,6 +923,69 @@ function askUpdate() {
 }
 function installUpdate() { quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
 
+// ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
+// 只有自己讀得到；換電腦登入會自動帶過來，換別人登入會清掉
+const PREF_KEYS = ['opacity', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn'];
+const BG_MAX = 12;
+let prefsApplying = false, prefsT = null;
+function bgList() {
+  let files = [];
+  try { files = fs.readdirSync(BG_DIR).filter(f => IMG_EXT.includes(path.extname(f).toLowerCase())).sort(); } catch (e) {}
+  D.bgMap = D.bgMap || {};
+  const out = [];
+  for (const f of files.slice(0, BG_MAX)) {
+    let st; try { st = fs.statSync(path.join(BG_DIR, f)); } catch (e) { continue; }
+    const m = D.bgMap[f];
+    if (m && m.size === st.size && m.mtime === Math.round(st.mtimeMs)) { out.push({ h: m.h, n: f }); continue; }
+    try { const h = crypto.createHash('sha1').update(fs.readFileSync(path.join(BG_DIR, f))).digest('hex').slice(0, 16);
+      D.bgMap[f] = { h, size: st.size, mtime: Math.round(st.mtimeMs) }; out.push({ h, n: f }); } catch (e) {}
+  }
+  for (const k of Object.keys(D.bgMap)) if (!files.includes(k)) delete D.bgMap[k];
+  return out;
+}
+function prefsPayload() {
+  const s = {}; for (const k of PREF_KEYS) s[k] = S()[k];
+  return { s, k: getKey(), bgs: bgList() };
+}
+const prefsSigOf = p => crypto.createHash('sha1').update(JSON.stringify(p)).digest('hex');
+// 本機改了 → 通知清單上傳（等 3 秒，連續調整只傳一次）
+function prefsCheck() {
+  if (prefsApplying || !D.cloud || !D.cloud.uid || D.cloud.localOnly || D.prefsOwner !== D.cloud.uid || !D.prefsReady) return;
+  const sig = prefsSigOf(prefsPayload());
+  if (sig === D.prefsSig) return;
+  clearTimeout(prefsT); prefsT = setTimeout(() => send({ kind: 'prefsDirty' }), 3000);
+}
+function resetPrefs(oldUid) {
+  prefsApplying = true;
+  try {
+    delete D.secret;
+    for (const k of PREF_KEYS) S()[k] = DEFAULT_SETTINGS[k];
+    const keep = path.join(DATA_DIR, 'backup', '背景-' + String(oldUid).slice(0, 8));
+    try { fs.mkdirSync(keep, { recursive: true }); for (const f of fs.readdirSync(BG_DIR)) fs.renameSync(path.join(BG_DIR, f), path.join(keep, f)); } catch (e) {}
+    D.bgMap = {}; D.prefsSig = ''; D.prefsReady = false;
+  } finally { prefsApplying = false; }
+}
+// 雲端的設定套用到這台
+function prefsApply(p) {
+  prefsApplying = true;
+  try {
+    for (const k of PREF_KEYS) if (p.s && k in p.s) S()[k] = p.s[k];
+    if (typeof p.k === 'string' && p.k !== getKey()) setKey(p.k);
+    const want = new Set((p.bgs || []).map(b => b.h)), have = bgList();
+    // 雲端沒有的背景：移到備份（不直接刪）
+    const keep = path.join(DATA_DIR, 'backup', '背景-移除');
+    for (const b of have) if (!want.has(b.h)) { try { fs.mkdirSync(keep, { recursive: true }); fs.renameSync(path.join(BG_DIR, b.n), path.join(keep, b.n)); } catch (e) {} }
+    const haveH = new Set(have.map(b => b.h));
+    const need = (p.bgs || []).filter(b => !haveH.has(b.h));
+    if (win && !collapsed) win.setBounds(expandedBounds());
+    if (win) win.setAlwaysOnTop(!!S().onTop, 'floating');
+    save();
+    if (!need.length) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; save(); }
+    send({ kind: 'refresh' });
+    return { ok: true, need };
+  } finally { prefsApplying = false; }
+}
+
 // ───────── 據點便籤白板（大視窗）─────────
 // 白板視窗不自己登入：要做的雲端動作都轉給主清單（已經登入的那個）去做
 let boardWin = null, BOARD = { notes: [], me: null, sites: [], fresh: [] }, boardPrefill = null;
@@ -1085,6 +1148,22 @@ const API = {
   },
   'asg/sync'(b) { return asgSync(b); },
   notify(b) { notify(b.title || '', b.body || ''); return { ok: true }; },
+  // 個人設定同步
+  'prefs/payload'() { return prefsPayload(); },
+  'prefs/pushed'(b) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; prefsApplying = true; try { save(); } finally { prefsApplying = false; } return { ok: true }; },
+  'prefs/apply'(b) { return prefsApply(b.p || {}); },
+  'prefs/bgFile'(b) { const f = bgList().find(x => x.h === b.h); if (!f) return { ok: false };
+    const ext = path.extname(f.n).slice(1).toLowerCase().replace('jpg', 'jpeg');
+    return { ok: true, n: f.n, url: `data:image/${ext};base64,` + fs.readFileSync(path.join(BG_DIR, f.n)).toString('base64') }; },
+  'prefs/bgSave'(b) {
+    const n = path.basename(String(b.n || 'bg')).replace(/\.[^.]+$/, '') + '.jpg';
+    const f = path.join(BG_DIR, n);
+    fs.writeFileSync(f, Buffer.from(String(b.d).replace(/^data:[^,]+,/, ''), 'base64'));
+    const st = fs.statSync(f); D.bgMap = D.bgMap || {}; D.bgMap[n] = { h: b.h, size: st.size, mtime: Math.round(st.mtimeMs) };
+    if (b.last) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; }
+    prefsApplying = true; try { save(); } finally { prefsApplying = false; }
+    send({ kind: 'refresh' }); return { ok: true };
+  },
   'board/open'(b) { openBoard(b.prefill); return { ok: true }; },
   'board/notes'(b) { BOARD = { notes: b.notes || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [] }; boardSend({ kind: 'notes', ...BOARD }); return { ok: true }; },
   'board/init'() { const p = boardPrefill; boardPrefill = null; return { ...BOARD, prefill: p }; },
@@ -1135,6 +1214,8 @@ const API = {
   },
   'cloud/bind'(b) {
     if (D.cloud.uid && D.cloud.uid !== b.uid) { clearUserData(); D.cloud.hash = ''; D.cloud.rev = 0; }
+    if (D.prefsOwner && D.prefsOwner !== b.uid) resetPrefs(D.prefsOwner);   // 上一個人的金鑰、背景、設定不留給下一個人
+    if (D.prefsOwner !== b.uid) { D.prefsOwner = b.uid; D.prefsSig = ''; }
     Object.assign(D.cloud, { uid: b.uid, name: b.name, role: b.role, localOnly: false });
     if ('remember' in b) D.cloud.remember = b.remember !== false;
     if (b.name) S().lastLoginName = b.name;
@@ -1228,51 +1309,28 @@ else {
 // 開發測試用：自動截圖
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  await wait(3000);
-  const now = new Date().toISOString(), y = new Date(Date.now() - 864e5).toISOString(), old = new Date(Date.now() - 5 * 864e5).toISOString();
-  const N = (id, o) => ({ id, author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {}, tags: [], cond: '', scope: 'all', ...o });
-  const notesX = 1;
-  const notes = [
-    N('n1', { reads: Object.fromEntries(['王營養師','陳小美','林阿明','張家豪','李淑芬','吳志明','黃大文','劉怡君','蔡宗翰','周佳穎'].map((nm, i) => ['r' + i, { name: nm, site: '林口', at: new Date(Date.now() - (10 - i) * 3600e3).toISOString() }])),
-      hist: [{ at: y, by: '黃杰', title: '凍番茄改向優良農產叫貨', cond: '每週三前下單，最少 8 箱', cat: '採購', tags: ['凍番茄'], scope: 'all' }],
-      title: '凍番茄改向優良農產叫貨', cond: '每週三前下單，最少 10 箱，送貨時間早上七點前', cat: '採購', tags: ['凍番茄', '優良農產'], author: 'me', authorName: '黃杰', updatedBy: 'x', updated: now, confirms: { x: { name: '小美', site: '林口', at: now }, y: { name: '阿明', site: '崇光', at: y } } }),
-    N('n2', { title: '冷凍庫門關不緊要報修', cond: '已經通知總務，等廠商回覆', cat: '報修', scope: '林口' }),
-    N('n3', { title: '十二月聖誕活動餐點需求', cond: 'ADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFG', cat: '活動需求', tags: ['聖誕節', '一二月'] }),
-    N('n4', { title: '月底盤點表要給主任簽名', cat: '行政', color: 'b' }),
-    N('n5', { title: '肉包從下週改 70g', cat: '廚房品項', reads: { a: { name: '王營養師', at: y }, b: { name: '陳小美', at: now } }, confirms: { me: { name: '黃杰', site: '林口', at: now } } }),
-    N('n6', { title: '新的消毒水放在倉庫左邊第二層', cat: '其他' }),
-    N('n7', { title: '舊的公告', cat: '行政', deleted: true, deletedAt: y, deletedByName: '阿明' }),
-    N('n8', { title: '崇光：午餐改 11:40 開始', cat: '行政', scope: '崇光' }),
-  ];
-  API['board/notes']({ notes, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin' }, sites: ['林口', '崇光', '青山', '成功', '蘆洲', '新埔', '其他'], fresh: ['n1'] });
-  openBoard(); await wait(2500); await boardWin.webContents.executeJavaScript('window.__dbg=0'); boardWin.webContents.on('console-message', (e, l, m) => console.log('BOARD', m));
-  boardWin.setSize(1300, 820); await wait(800);
-  const shot = async n => fs.writeFileSync(path.join(dir, n + '.png'), (await boardWin.webContents.capturePage()).toPNG());
-  await shot('b1');
-  const js = c => boardWin.webContents.executeJavaScript(c);
-  const rect = JSON.parse(await js(`JSON.stringify(document.querySelector('.note[data-id=n4]').getBoundingClientRect())`));
-  const bin = JSON.parse(await js(`JSON.stringify(document.querySelector('#bin').getBoundingClientRect())`));
-  const M = (type, x, y) => boardWin.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 });
-  // 拖一張到中間
-  let x = rect.x + 100, yy = rect.y + 90; M('mouseDown', x, yy);
-  for (let i = 1; i <= 10; i++) { M('mouseMove', x + i * 30, yy + i * 18); await wait(20); }
-  await wait(150); await shot('b2');
-  M('mouseUp', x + 300, yy + 180); await wait(500); await shot('b3');
-  const r1 = JSON.parse(await js(`JSON.stringify(document.querySelector('.note[data-id=n1]').getBoundingClientRect())`));
-  const tb = JSON.parse(await js(`JSON.stringify(document.querySelectorAll('.tab')[1].getBoundingClientRect())`));
-  x = r1.x + 100; yy = r1.y + 90; M('mouseDown', x, yy);
-  for (let i = 1; i <= 10; i++) { M('mouseMove', x + (tb.x + 30 - x) * i / 10, yy + (tb.y + 15 - yy) * i / 10); await wait(20); }
-  await wait(200); await shot('b3c'); M('mouseUp', tb.x + 30, tb.y + 15); await wait(400);
-  // 拖到垃圾桶
-  const r6 = JSON.parse(await js(`JSON.stringify(document.querySelector('.note[data-id=n6]').getBoundingClientRect())`));
-  x = r6.x + 100; yy = r6.y + 90; M('mouseDown', x, yy);
-  const tx = bin.x + bin.width / 2, ty = bin.y + bin.height / 2;
-  for (let i = 1; i <= 12; i++) { M('mouseMove', x + (tx - x) * i / 12, yy + (ty - yy) * i / 12); await wait(20); }
-  await wait(150); console.log('DBG', await js(`JSON.stringify({open:document.querySelector('#bin').className, drag:__board.ui.drag, press:!!__board.ui.press})`)); await shot('b4');
-  M('mouseUp', tx, ty); await wait(330); await shot('b5'); await wait(900);
-  await js(`document.querySelector('#bin').click(); 1`); await wait(600); await shot('b6');
-  await js(`document.querySelector('#drawer').classList.remove('on'); __board.openNote(__board.B().notes[0]); 1`); await wait(500); await shot('b7');
-  await js(`__board.openEditor(__board.B().notes[2]); 1`); await wait(500); await shot('b8');
-  console.log('RPC calls seen');
+  await wait(2500);
+  const log = (...a) => console.log('T', ...a);
+  let dirty = 0; const realSend = send; send = ev => { if (ev.kind === 'prefsDirty') dirty++; realSend(ev); };
+  // 家裡：黃杰，貓背景、金鑰、透明度 .5
+  API['cloud/bind']({ uid: 'huang', name: '黃杰', role: 'admin' });
+  const png = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==').toPNG();
+  fs.writeFileSync(path.join(BG_DIR, '貓.png'), png);
+  setKey('AIzaFAKEKEY_for_test_only_000000000000'); S().opacity = .5;
+  const p1 = prefsPayload(); log('payload', JSON.stringify({ s: p1.s.opacity, k: !!p1.k, bgs: p1.bgs }));
+  API['prefs/pushed']({}); dirty = 0;
+  save(); await wait(3500); log('dirty after no change', dirty);
+  S().opacity = .6; save(); await wait(3500); log('dirty after change', dirty);
+  API['prefs/pushed']({});
+  // 換別人登入：設定要清掉
+  API['cloud/bind']({ uid: 'mei', name: '小美', role: 'member' });
+  log('after switch', JSON.stringify({ key: getKey(), op: S().opacity, bgs: bgList(), owner: D.prefsOwner }));
+  // 小美雲端有自己的設定：一張狗
+  const r = API['prefs/apply']({ p: { s: { opacity: .9, width: 400 }, k: 'AIzaMEIKEY_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', bgs: [{ h: 'dog1', n: '狗.png' }] } });
+  log('apply', JSON.stringify(r), getKey().slice(0, 8), S().opacity, S().width);
+  API['prefs/bgSave']({ h: 'dog1', n: '狗.png', d: 'data:image/jpeg;base64,' + png.toString('base64'), last: true });
+  log('bgs', JSON.stringify(bgList()));
+  dirty = 0; save(); await wait(3500); log('dirty after download (should be 0)', dirty);
+  log('backup', fs.readdirSync(path.join(DATA_DIR, 'backup')).filter(f => f.startsWith('背景')).join(','));
   quitting = true; app.exit(0);
 }

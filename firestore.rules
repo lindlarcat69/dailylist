@@ -51,6 +51,15 @@ service cloud.firestore {
       allow delete: if isMember() && canSee(resource.data.scope) && resource.data.deleted == true;
     }
 
+    // 個人設定（金鑰、外觀）和背景圖片：只有本人能讀寫
+    match /prefs/{uid} {
+      allow read, write: if isMember() && uid == request.auth.uid;
+    }
+    match /bgimg/{id} {
+      allow read, delete: if isMember() && resource.data.owner == request.auth.uid;
+      allow create, update: if isMember() && request.resource.data.owner == request.auth.uid && id.matches(request.auth.uid + '_.*');
+    }
+
     // 每個人自己的清單：只有本人能讀寫
     match /userData/{uid} {
       allow read, write: if isMember() && uid == request.auth.uid;

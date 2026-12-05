@@ -48,6 +48,7 @@ let me = null;             // { uid, name, site, role, active }
 let unsubData = null;
 let unsubAsg = [];
 let unsubNotes = null;
+let unsubPrefs = null;
 let lastRev = 0;
 let handlers = { onRemote: null, onMember: null, onStatus: null };
 const status = s => handlers.onStatus && handlers.onStatus(s);
@@ -121,6 +122,7 @@ const Cloud = {
   },
   async logout() {
     if (unsubData) { unsubData(); unsubData = null; }
+    if (unsubPrefs) { unsubPrefs(); unsubPrefs = null; }
     Cloud.stopAssignments(); if (unsubNotes) { unsubNotes(); unsubNotes = null; }
     await signOut(auth); me = null; lastRev = 0;
   },
@@ -211,6 +213,17 @@ const Cloud = {
     if (!me) return;
     await updateDoc(doc(db, 'assignments', id), new FieldPath('st', me.uid, occ), s ? { s, at: new Date().toISOString() } : deleteField());
   },
+
+  // ───── 個人設定（金鑰、背景、外觀）：只有自己讀寫 ─────
+  watchPrefs(cb, onErr) {
+    if (unsubPrefs) { unsubPrefs(); unsubPrefs = null; }
+    if (!me) return;
+    unsubPrefs = onSnapshot(doc(db, 'prefs', me.uid), d => cb(d.exists() ? d.data() : null, d.metadata.hasPendingWrites), e => onErr && onErr(errText(e)));
+  },
+  async savePrefs(p, dev) { await setDoc(doc(db, 'prefs', me.uid), { s: p.s || {}, k: p.k || '', bgs: p.bgs || [], dev: dev || '', at: new Date().toISOString() }); },
+  async getBg(h) { const d = await getDoc(doc(db, 'bgimg', me.uid + '_' + h)); return d.exists() ? d.data() : null; },
+  async saveBg(h, n, data) { await setDoc(doc(db, 'bgimg', me.uid + '_' + h), { owner: me.uid, n, d: data }); },
+  async delBg(h) { try { await deleteDoc(doc(db, 'bgimg', me.uid + '_' + h)); } catch (e) {} },
 
   // ───── 據點便籤（大家共用）─────
   watchNotes(cb, onErr) {
