@@ -1011,7 +1011,7 @@ function openNotes(){
   noteDot();
   const site = Cloud.site();
   sheet('📌 據點便籤', `<div class="ntools">
-      <input class="inp" id="ntQ" placeholder="🔍 搜尋（例如：蛋、報修、#大北園）" value="${esc(NT.q)}">
+      <input class="inp" id="ntQ" placeholder="🔍 搜尋（例如：凍番茄、報修、#優良農產）" value="${esc(NT.q)}">
       <div class="nchips" id="ntF">${[['all','全部'],['site',`${site}能用的`],['mine','我寫的'],...NCATS.map(c=>[c[0],c[0]])].map(([k,l])=>`<button data-f="${esc(k)}" class="${NT.f===k?'on':''}">${esc(l)}</button>`).join('')}</div>
       <div style="display:flex;align-items:center;gap:8px"><span class="hint" id="ntN" style="flex:1"></span>
         <select class="inp" id="ntS" style="width:auto;height:32px;font-size:.82rem;padding:0 8px"><option value="new">最新的在上面</option><option value="confirm">最多人確認</option><option value="cat">依分類</option></select></div>
@@ -1071,11 +1071,11 @@ function openNoteEditor(n){
   const site = Cloud.site(), E = { title:n.title||'', cond:n.cond||'', cat:n.cat||'', tags:(n.tags||[]).slice(), scope:n.scope||'all' };
   const sites = (Cloud.SITES||[]).filter(x=>x!=='其他');
   sheet(n.id?'編輯便籤':'寫一張便籤', `<div style="display:flex;flex-direction:column;gap:14px">
-    <div><span class="lab">重點（一句話，會用大字顯示）</span><input class="inp" id="neT" maxlength="60" placeholder="例如：大北園的蛋週三前叫貨" value="${esc(E.title)}" style="font-size:1.05rem;font-weight:600"></div>
-    <div><span class="lab">條件／補充（選填）</span><textarea class="inp" id="neC" rows="2" maxlength="300" placeholder="例如：最少 30 盒，電話 02-xxxx，找陳小姐" style="height:auto;padding:9px 12px;resize:vertical">${esc(E.cond)}</textarea></div>
+    <div><span class="lab">重點（一句話，會用大字顯示）</span><input class="inp" id="neT" maxlength="60" placeholder="例如：凍番茄改向優良農產叫貨" value="${esc(E.title)}" style="font-size:1.05rem;font-weight:600"></div>
+    <div><span class="lab">條件／補充（選填）</span><textarea class="inp" id="neC" rows="2" maxlength="300" placeholder="例如：每週三前下單，最少 10 箱" style="height:auto;padding:9px 12px;resize:vertical">${esc(E.cond)}</textarea></div>
     <div><span class="lab">分類</span><div class="ncats" id="neK">${NCATS.map(c=>`<button data-k="${c[0]}" style="${catVar(c[0])}" class="${E.cat===c[0]?'on':''}">${c[0]}</button>`).join('')}</div></div>
     <div><span class="lab">哪些據點適用</span><select class="inp" id="neS"><option value="all">全部據點</option>${sites.map(x=>`<option value="${x}">${x}${x===site?'（我的據點）':''}</option>`).join('')}</select></div>
-    <div><span class="lab">#標籤（選填，用空白隔開）</span><input class="inp" id="neG" placeholder="例如：蛋 大北園" value="${esc(E.tags.join(' '))}"></div>
+    <div><span class="lab">#標籤（選填，用空白隔開）</span><input class="inp" id="neG" placeholder="例如：凍番茄 優良農產" value="${esc(E.tags.join(' '))}"></div>
     ${n.id?`<div class="hint">修改後，大家都會看到「✏ ${esc((Cloud.current()||{}).name||'')} 改過」，原本寫的人會看到紅點。舊的內容會留在「紀錄」裡。</div>`:'<div class="hint">寫好後所有據點的人都看得到，大家都可以修改、蓋「我也確認過」。</div>'}
   </div>`, `<button class="btn" id="neX">取消</button><button class="btn pri" id="neGo">${n.id?'儲存':'貼上去'}</button>`);
   $('#neS').value = E.scope;
