@@ -582,8 +582,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -669,6 +669,7 @@ function tick() {
       }
     }
     if (watchSent(d, nowMin)) changed = true;
+    askUpdate();
     if (changed) save();
   } catch (e) { logError('tick：' + (e.stack || e)); }
 }
@@ -906,13 +907,21 @@ function setupUpdater() {
     if (startupWindow) {
       send({ kind: 'updatingRestart', version: info.version });
       setTimeout(() => { quitting = true; save(); autoUpdater.quitAndInstall(true, true); }, 1500);
-    } else send({ kind: 'update', version: info.version });
+    } else { send({ kind: 'update', version: info.version }); askUpdate(); }
   });
   autoUpdater.on('error', e => { logError('更新：' + (e && e.message || e)); send({ kind: 'updatingFailed' }); });
   const check = () => autoUpdater.checkForUpdates().catch(e => logError('檢查更新：' + (e && e.message || e)));
   setTimeout(check, 1500);              // 一打開就檢查
-  setInterval(check, 4 * 3600 * 1000);  // 之後每 4 小時（下載好會在關掉清單時安裝）
+  setInterval(check, 30 * 60 * 1000);   // 開著的時候每 30 分鐘檢查一次，下載好就跳卡片問要不要現在更新
 }
+// 開著的時候有新版：右下角跳卡片，右滑現在更新、左滑一小時後再問（關掉清單時也會自動裝）
+let updLater = 0;
+function askUpdate() {
+  if (!updateReady || Date.now() < updLater) return;
+  const key = 'update|' + updateReady; if (ALARMS.has(key)) return;
+  showAlarm({ key, id: '__update', occ: updateReady, phase: 'update', name: `新版本 v${updateReady} 準備好了`, note: '', remind: '', due: '', action: false });
+}
+function installUpdate() { quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
 
 // ───────── API ─────────
 const API = {
@@ -1068,6 +1077,12 @@ const API = {
   'alarm/list'() { return { list: [...ALARMS.values()] }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
+    if (card.phase === 'update') {
+      if (b.act === 'done') { dropAlarm(b.key); installUpdate(); }
+      else if (b.act === 'open') showWindow();
+      else { updLater = Date.now() + 60 * 60 * 1000; dropAlarm(b.key); }
+      return { ok: true };
+    }
     const t = task(card.id); const st = alarmState(b.key);
     if (b.act === 'snooze') { st.snoozeUntil = Date.now() + 5 * 60 * 1000; dropAlarm(b.key); }
     else if (b.act === 'done') {
@@ -1178,25 +1193,10 @@ else {
 // 開發測試用：自動截圖
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
-  await wait(4000);
-  D.cloud.localOnly = true; D.cloud.uid = 'me'; D.firstRun = false; D.learnAsked = 'x';
-  D.tasks.push({ note: '', monthday: 1, date: d2s(today()), remind: '', action: blankAction(), id: 'q1', name: '冷凍庫門關不緊，要報修', freq: 'once', quick: true, created: d2s(today()) });
-  save(); send({ kind: 'refresh' }); await wait(600);
-  const now = new Date().toISOString(), y = new Date(Date.now() - 864e5).toISOString(), old = new Date(Date.now() - 5 * 864e5).toISOString();
-  const notes = [
-    { id: 'n1', title: '大北園的蛋週三前叫貨', cond: '最少 30 盒，電話找陳小姐', cat: '採購', tags: ['蛋', '大北園'], scope: 'all', author: 'me', authorName: '黃杰', authorSite: '林口', created: old, updated: now, updatedBy: 'x', updatedByName: '小美', hist: [{ at: old, by: '黃杰', title: '大北園的蛋週四前叫貨', cond: '最少 30 盒', cat: '採購', tags: ['蛋'], scope: 'all' }],
-      confirms: { x: { name: '小美', site: '林口', at: now }, y: { name: '阿明', site: '崇光', at: y }, z: { name: '王', site: '林口', at: y } } },
-    { id: 'n2', title: '冷凍庫壞了找王師傅', cond: '0912-345-678，週日不接', cat: '報修', tags: ['冷凍庫'], scope: '林口', author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {} },
-    { id: 'n3', title: '肉包從下週改 70g', cond: '', cat: '廚房品項', tags: [], scope: 'all', author: 'y', authorName: '阿明', authorSite: '崇光', created: y, updated: y, updatedBy: 'y', updatedByName: '阿明', confirms: { me: { name: '黃杰', site: '林口', at: now } } },
-    { id: 'n4', title: '舊的公告', cond: '', cat: '行政', tags: [], scope: 'all', author: 'y', authorName: '阿明', authorSite: '崇光', created: old, updated: old, updatedBy: 'y', updatedByName: '阿明', confirms: {}, deleted: true, deletedAt: y, deletedByName: '阿明' },
-  ];
-  await win.webContents.executeJavaScript(`closeModal(); Cloud.current=()=>({uid:'me',name:'黃杰',site:'林口'}); Cloud.site=()=>'林口'; Cloud.SITES=['林口','崇光','青山','成功','蘆洲','新埔','其他'];
-    NT.list=${JSON.stringify(notes)}; load().then(()=>{ document.querySelectorAll('.sec').forEach(s=>s.classList.add('open')); }); 1`); await wait(900); await shot('n1');
-  await win.webContents.executeJavaScript(`openNotes(); 1`); await wait(800); await shot('n2');
-  await win.webContents.executeJavaScript(`document.querySelector('#shB').scrollTop=400; 1`); await wait(300); await shot('n3');
-  await win.webContents.executeJavaScript(`openNoteEditor({title:'冷凍庫門關不緊，要報修'}); 1`); await wait(700); await shot('n4');
-  await win.webContents.executeJavaScript(`openNoteHist(NT.list[0]); 1`); await wait(600); await shot('n5');
-  await win.webContents.executeJavaScript(`openTrash(); 1`); await wait(600); await shot('n6');
+  await wait(3000);
+  updateReady = '4.6.0'; askUpdate(); await wait(2000);
+  if (alarmWin) fs.writeFileSync(path.join(dir, 'u1.png'), (await alarmWin.webContents.capturePage()).toPNG());
+  API['alarm/act']({ key: 'update|4.6.0', act: 'later' }); askUpdate();
+  console.log('AFTER LATER', ALARMS.size, updLater > Date.now());
   quitting = true; app.exit(0);
 }

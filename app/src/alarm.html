@@ -20,6 +20,7 @@ button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;backgrou
 @keyframes drop{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
 .card.final{background:#FFF4DE;box-shadow:0 6px 22px rgba(120,60,0,.35),0 0 0 2px #E9B272}
 .card.overdue{background:#FDE7E1;box-shadow:0 6px 22px rgba(120,30,10,.35),0 0 0 2px #D9826A}
+.card.update{background:#EAF4EF;box-shadow:0 6px 22px rgba(20,70,50,.3),0 0 0 2px #7FB79E}
 .card.detect{background:#E8F1FB;box-shadow:0 6px 22px rgba(20,50,90,.32),0 0 0 2px #8FB3DA}
 .top{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--ink3)}
 .top b{font-weight:500;color:var(--accent)}
@@ -46,6 +47,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let list = [], busy = false;
 function label(c){
+  if (c.phase==='update') return { tag:'⬆ 有新版本', l:'等一下', r:'現在更新', sl:'等一下', sr:'更新', hint:'往右滑：現在更新，幾秒後自動重開　往左滑：1 小時後再問。還有東西沒存，先選等一下' };
   if (c.phase==='detect') return { tag:'🔍 看起來你做完了？', l:'還沒', r:'做完了', sl:'還沒', sr:'打勾', hint:`剛剛用完「${esc(c.label||'')}」。往右滑：打勾　往左滑：還沒做完` };
   if (c.phase==='overdue') return { tag:'⏰ 已逾時，還沒完成', l:'知道了', r:'已經完成', sl:'知道了', sr:'完成', hint:`截止時間 ${c.due} 已經過了。往右滑：其實做完了　往左滑：知道了` };
   if (c.phase==='final') return { tag:`⚠ 最後提醒・${c.due} 前`, l:'5 分鐘後', r:'完成了', sl:'5 分鐘後', sr:'完成', hint:'往左滑：5 分鐘後再提醒　往右滑：完成' };
@@ -74,7 +76,7 @@ function draw(){
   $('#open').onclick=()=>window.dl.api('alarm/act',{key:c.key, act:'open'});
   function act(right){
     if (busy) return; busy=true; setX(right?520:-520,true);
-    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : 'snooze');
+    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : c.phase==='update' ? 'later' : 'snooze');
     setTimeout(async()=>{ await window.dl.api('alarm/act',{key:c.key, act:a}); busy=false; }, 260);
   }
 }
