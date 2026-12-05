@@ -43,6 +43,8 @@ function ruleParse(text, base) {
     if (!m[1] && h >= 1 && h <= 6) h += 12;
     if (!(h >= 0 && h < 24)) return false; r.remind = `${pad(h)}:${pad(mi)}`;
   });
+  // 只說「下午」「早上」沒講幾點 → 給個預設提醒時間
+  if (!r.remind && !r.due) take(/(早上|上午|中午|下午|傍晚|晚上)/, m => { r.remind = { '早上': '08:00', '上午': '09:00', '中午': '12:00', '下午': '13:00', '傍晚': '17:00', '晚上': '18:00' }[m[1]]; });
   // 週期
   const WDS = '(?:週|周|星期|禮拜)';
   // 每月第一、三個週二、四／每月最後一個週五／每月第一和最後一個週一
@@ -93,7 +95,7 @@ function ruleParse(text, base) {
   let name = s.replace(/(提前|提早|前)[一二兩三四五\d]天/g, '　').replace(/　(之前|以前|前|截止|為止)/g, '　')
     .replace(/(當天|那天|當日|到時候|到時|再)/g, '　')
     .replace(/(記得|提醒我|提醒|幫我|一下)/g, '　')
-    .replace(/(^|　)(我們|我|都要|都|請|需要|要|得|去)+/g, '$1')
+    .replace(/(^|　)(我們|我|基本上|基本|通常|大概|固定|都要|都|請|需要|要|得)+/g, '$1')
     .replace(/[　，,。、]+/g, ' ').trim()
     .replace(/^(的|把|在)+|(的|了)+$/g, '').trim();
   if (!name) name = String(text || '').trim();
@@ -151,7 +153,7 @@ function prompt(text, base) {
   return `你是「每日工作清單」的輸入小幫手，使用者是學校團膳廚房的行政人員。
 今天是 ${d2s(base)}（星期${WEEK[wd(base)]}）。
 把使用者的一句話轉成任務設定，只回傳 JSON，欄位：
-- name：任務名稱，簡短，拿掉日期、時間、頻率和「我」「記得」「提醒我」「都要」這類說法
+- name：任務名稱，簡短，例如「每週六下午基本都要去薈萃」→「去薈萃」，拿掉日期、時間、頻率和「我」「記得」「提醒我」「都要」這類說法
 - freq："daily" 每天｜"weekly" 每週固定幾天｜"monthly" 每月｜"yearly" 每年｜"monthend" 每月最後一個上班日｜"once" 一次性
 - days：星期幾陣列，0=週一…6=週日（daily 沒特別說用 [0,1,2,3,4]；weekly 填那幾天；其他給 []）
 - interval：weekly 才用，每週=1、隔週/每兩週=2，其他給 1
@@ -167,6 +169,8 @@ function prompt(text, base) {
 - appearDays：once 才用。說「當天／那天／到時候再提醒」給 0；「提前 N 天／前 N 天提醒」給 N；沒說給 null
 - note：句子裡額外的細節，沒有給 ""
 - tip：值得提醒的話給一句 25 字以內建議，沒有給 ""
+有「每週X」「每個禮拜X」「每星期X」一定是 weekly（不是 once、也不是 monthly）；例：「每週六下午去薈萃」= freq "weekly"、days [5]、remind "13:00"。
+只說「早上／上午／中午／下午／傍晚／晚上」沒講幾點，remind 分別給 08:00／09:00／12:00／13:00／17:00／18:00。
 「前」「之前」「截止」表示期限；「下週三」是下一個星期的星期三。
 使用者說：「${String(text).slice(0, 300)}」`;
 }
@@ -190,6 +194,20 @@ function clean(x, text) {
   if (out.freq === 'weekly' && !out.days.length) out.days = [wd(new Date())];
   return out;
 }
+// AI（尤其輕量模型）偶爾會把「每週六」當成一次性；規則能確定的部分以規則為準
+function fixWithRules(out, text, base) {
+  const r = ruleParse(text, base);
+  if (r.freq && r.freq !== 'once' && out.freq !== r.freq) {
+    Object.assign(out, { freq: r.freq, interval: r.interval || 1, date: '', appearDays: null });
+    if (r.days) out.days = r.days;
+    if (r.freq === 'monthly') { out.monthMode = r.monthMode; out.nths = r.nths; out.nthWds = r.nthWds; if (r.monthday) out.monthday = r.monthday; }
+    if (r.freq === 'yearly') { out.yearMonth = r.yearMonth; out.monthday = r.monthday; }
+  } else if (r.freq === 'weekly' && r.days && r.days.length && out.freq === 'weekly') { out.days = r.days; out.interval = r.interval || 1; }
+  if (!out.remind && r.remind) out.remind = r.remind;
+  if (!out.due && r.due) out.due = r.due;
+  if (/^(每|隔)|基本|通常/.test(out.name) && r.name) out.name = r.name;
+  return out;
+}
 async function aiParse(text, key, base) {
   if (!MODELS) { const t = await testKey(key); if (!t.ok) throw new Error(t.msg); }
   const body = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt(text, base) }] }],
@@ -202,7 +220,7 @@ async function aiParse(text, key, base) {
       if (MODELS[0] !== m) MODELS = [m, ...MODELS.filter(x => x !== m)];   // 下次直接用這個
       const parts = (((r.body.candidates || [])[0] || {}).content || {}).parts || [];
       const txt = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim().replace(/^```(?:json)?|```$/g, '');
-      return clean(JSON.parse(txt), text);
+      return fixWithRules(clean(JSON.parse(txt), text), text, base);
     }
     last = r;
     if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 429) break;
@@ -211,4 +229,4 @@ async function aiParse(text, key, base) {
 }
 function warmUp(key) { if (key && !MODELS) testKey(key).catch(() => {}); }
 
-module.exports = { ruleParse, aiParse, testKey, warmUp };
+module.exports = { ruleParse, aiParse, fixWithRules, testKey, warmUp };
