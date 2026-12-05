@@ -1180,36 +1180,23 @@ async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
   await wait(4000);
-  D.cloud.localOnly = true; D.firstRun = false;
-  D.tasks.push({ note: '', monthday: 1, date: '', remind: '', action: blankAction(), id: 't_cost', name: '日食材比對', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], created: d2s(today()),
-    action: { ...blankAction(), mode: 'pattern', pattern: 'C:\\食材\\日食材比對{mm}{dd}.xlsx' } });
-  D.tasks.push({ note: '', monthday: 1, date: '', remind: '', action: blankAction(), id: 't_menu', name: '傳食登給營養師', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], created: d2s(today()) });
-  save(); send({ kind: 'refresh' });
-  await win.webContents.executeJavaScript(`closeModal(); load().then(()=>askLearn()); 1`); await wait(900); await shot('l1');
-  await win.webContents.executeJavaScript(`document.querySelector('#alGo').click(); 1`); await wait(900); await shot('l2');
-  console.log('ON', learnOn());
-  // 學：兩次打勾前都用了「食登表」
-  const realNow = Date.now; let off = 0; Date.now = () => realNow() + off;
-  for (let k = 0; k < 2; k++) {
-    LEARN.push({ kind: 'win', app: 'EXCEL', title: `食登表12${k}5.xlsx - Excel` });
-    LEARN.push({ kind: 'win', app: 'LINE', title: 'LINE' });
-    LEARN.onDone('t_menu');
-  }
-  console.log('SIG menu', JSON.stringify([...LEARN.signature('t_menu', [])]));
-  // 偵測：設定的檔案（今天日期）用完 → 2 分鐘後問
-  const ds = d2s(today()).slice(5).replace('-', '');
-  LEARN.push({ kind: 'win', app: 'EXCEL', title: `日食材比對${ds}.xlsx - Excel` });
-  LEARN.push({ kind: 'win', app: 'chrome', title: 'Google - Google Chrome' });
-  off = 3 * 60000; LEARN.loop();
-  // 自動打勾
-  LEARN.setAuto('t_menu', true);
-  off = 4 * 60000; LEARN.push({ kind: 'win', app: 'EXCEL', title: '食登表1206.xlsx - Excel' }); LEARN.push({ kind: 'win', app: 'chrome', title: 'x - Chrome' });
-  off = 7 * 60000; LEARN.loop();
-  Date.now = realNow;
-  console.log('ALARMS', JSON.stringify([...ALARMS.values()].map(c => [c.phase, c.name, c.label])));
-  console.log('menuDone', has('done', 't_menu', d2s(today())));
-  await wait(1500); if (alarmWin) await shot('l3', alarmWin);
-  send({ kind: 'refresh' }); await wait(600);
-  await win.webContents.executeJavaScript(`openLearn(); 1`); await wait(900); await shot('l4');
+  D.cloud.localOnly = true; D.cloud.uid = 'me'; D.firstRun = false; D.learnAsked = 'x';
+  D.tasks.push({ note: '', monthday: 1, date: d2s(today()), remind: '', action: blankAction(), id: 'q1', name: '冷凍庫門關不緊，要報修', freq: 'once', quick: true, created: d2s(today()) });
+  save(); send({ kind: 'refresh' }); await wait(600);
+  const now = new Date().toISOString(), y = new Date(Date.now() - 864e5).toISOString(), old = new Date(Date.now() - 5 * 864e5).toISOString();
+  const notes = [
+    { id: 'n1', title: '大北園的蛋週三前叫貨', cond: '最少 30 盒，電話找陳小姐', cat: '採購', tags: ['蛋', '大北園'], scope: 'all', author: 'me', authorName: '黃杰', authorSite: '林口', created: old, updated: now, updatedBy: 'x', updatedByName: '小美', hist: [{ at: old, by: '黃杰', title: '大北園的蛋週四前叫貨', cond: '最少 30 盒', cat: '採購', tags: ['蛋'], scope: 'all' }],
+      confirms: { x: { name: '小美', site: '林口', at: now }, y: { name: '阿明', site: '崇光', at: y }, z: { name: '王', site: '林口', at: y } } },
+    { id: 'n2', title: '冷凍庫壞了找王師傅', cond: '0912-345-678，週日不接', cat: '報修', tags: ['冷凍庫'], scope: '林口', author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {} },
+    { id: 'n3', title: '肉包從下週改 70g', cond: '', cat: '廚房品項', tags: [], scope: 'all', author: 'y', authorName: '阿明', authorSite: '崇光', created: y, updated: y, updatedBy: 'y', updatedByName: '阿明', confirms: { me: { name: '黃杰', site: '林口', at: now } } },
+    { id: 'n4', title: '舊的公告', cond: '', cat: '行政', tags: [], scope: 'all', author: 'y', authorName: '阿明', authorSite: '崇光', created: old, updated: old, updatedBy: 'y', updatedByName: '阿明', confirms: {}, deleted: true, deletedAt: y, deletedByName: '阿明' },
+  ];
+  await win.webContents.executeJavaScript(`closeModal(); Cloud.current=()=>({uid:'me',name:'黃杰',site:'林口'}); Cloud.site=()=>'林口'; Cloud.SITES=['林口','崇光','青山','成功','蘆洲','新埔','其他'];
+    NT.list=${JSON.stringify(notes)}; load().then(()=>{ document.querySelectorAll('.sec').forEach(s=>s.classList.add('open')); }); 1`); await wait(900); await shot('n1');
+  await win.webContents.executeJavaScript(`openNotes(); 1`); await wait(800); await shot('n2');
+  await win.webContents.executeJavaScript(`document.querySelector('#shB').scrollTop=400; 1`); await wait(300); await shot('n3');
+  await win.webContents.executeJavaScript(`openNoteEditor({title:'冷凍庫門關不緊，要報修'}); 1`); await wait(700); await shot('n4');
+  await win.webContents.executeJavaScript(`openNoteHist(NT.list[0]); 1`); await wait(600); await shot('n5');
+  await win.webContents.executeJavaScript(`openTrash(); 1`); await wait(600); await shot('n6');
   quitting = true; app.exit(0);
 }

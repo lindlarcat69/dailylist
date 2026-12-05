@@ -6,7 +6,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
-  writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath,
+  writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath, runTransaction,
 } from 'firebase/firestore';
 
 const CONFIG = {
@@ -47,6 +47,7 @@ function errText(e) {
 let me = null;             // { uid, name, site, role, active }
 let unsubData = null;
 let unsubAsg = [];
+let unsubNotes = null;
 let lastRev = 0;
 let handlers = { onRemote: null, onMember: null, onStatus: null };
 const status = s => handlers.onStatus && handlers.onStatus(s);
@@ -120,7 +121,7 @@ const Cloud = {
   },
   async logout() {
     if (unsubData) { unsubData(); unsubData = null; }
-    Cloud.stopAssignments();
+    Cloud.stopAssignments(); if (unsubNotes) { unsubNotes(); unsubNotes = null; }
     await signOut(auth); me = null; lastRev = 0;
   },
 
@@ -210,6 +211,43 @@ const Cloud = {
     if (!me) return;
     await updateDoc(doc(db, 'assignments', id), new FieldPath('st', me.uid, occ), s ? { s, at: new Date().toISOString() } : deleteField());
   },
+
+  // ───── 據點便籤（大家共用）─────
+  watchNotes(cb, onErr) {
+    if (unsubNotes) { unsubNotes(); unsubNotes = null; }
+    if (!me) return;
+    unsubNotes = onSnapshot(collection(db, 'notes'), s => {
+      cb(s.docs.map(d => { const x = d.data(); delete x.createdAt; delete x.updatedAt; return { id: d.id, ...x }; }));
+    }, e => onErr && onErr(errText(e)));
+  },
+  /** 新增或修改；修改時把舊版本存進 hist（最多 20 筆） */
+  async saveNote(n, id) {
+    if (!me) throw new Error('請先登入');
+    const now = new Date().toISOString();
+    const body = { title: n.title || '', cond: n.cond || '', cat: n.cat || '其他', tags: n.tags || [], scope: n.scope || 'all' };
+    if (!id) {
+      const r = await addDoc(collection(db, 'notes'), { ...body, author: me.uid, authorName: me.name || '', authorSite: me.site || '',
+        created: now, updated: now, updatedBy: me.uid, updatedByName: me.name || '', confirms: {}, deleted: false, hist: [], createdAt: serverTimestamp() });
+      return r.id;
+    }
+    const ref = doc(db, 'notes', id);
+    await runTransaction(db, async tx => {
+      const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這張便籤已經不在了');
+      const o = cur.data();
+      const old = { at: o.updated, by: o.updatedByName || '', title: o.title, cond: o.cond, cat: o.cat, tags: o.tags || [], scope: o.scope };
+      tx.update(ref, { ...body, updated: now, updatedBy: me.uid, updatedByName: me.name || '', hist: [old, ...(o.hist || [])].slice(0, 20), updatedAt: serverTimestamp() });
+    });
+    return id;
+  },
+  async confirmNote(id, on) {
+    if (!me) return;
+    await updateDoc(doc(db, 'notes', id), new FieldPath('confirms', me.uid), on ? { name: me.name || '', site: me.site || '', at: new Date().toISOString() } : deleteField());
+  },
+  async trashNote(id, on) {
+    if (!me) return;
+    await updateDoc(doc(db, 'notes', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() });
+  },
+  async purgeNote(id) { await deleteDoc(doc(db, 'notes', id)); },
   nameToEmail,
 };
 
