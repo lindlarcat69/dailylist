@@ -27,14 +27,21 @@ function ruleParse(text, base) {
   const take = (re, fn) => { const m = re.exec(s); if (!m) return false; const ok = fn(m); if (ok !== false) s = s.replace(m[0], '　'); return ok !== false; };
 
   // 時間
-  take(new RegExp(`(?<![週周期拜第])(早上|上午|中午|下午|晚上|傍晚)?${NUM}(?:點|:|：)(半|${NUM}分?)?`), m => {
+  take(new RegExp(`(?<![週周期拜第])(早上|上午|中午|下午|晚上|傍晚)?${NUM}(?:點|:|：)(半|${NUM}分?)?(之前|以前|前)?`), m => {
     let h = cnNum(m[2]), mi = 0;
     if (m[3]) mi = m[3] === '半' ? 30 : (cnNum(m[3].replace('分', '')) || 0);
     if (/下午|晚上|傍晚/.test(m[1] || '') && h < 12) h += 12;
     if (m[1] === '中午' && h < 6) h += 12;
     if (!m[1] && h >= 1 && h <= 6) h += 12;   // 上班時間說「三點」通常是下午
     if (!(h >= 0 && h < 24 && mi >= 0 && mi < 60)) return false;
-    r.remind = `${pad(h)}:${pad(mi)}`;
+    if (m[5]) r.due = `${pad(h)}:${pad(mi)}`; else r.remind = `${pad(h)}:${pad(mi)}`;
+  });
+  // 「12點前」之外如果又有一個時間，前面那個已經抓走了，這裡再抓一次提醒時間
+  if (r.due && !r.remind) take(new RegExp(`(?<![週周期拜第])(早上|上午|中午|下午|晚上|傍晚)?${NUM}(?:點|:|：)(半|${NUM}分?)?`), m => {
+    let h = cnNum(m[2]), mi = m[3] ? (m[3] === '半' ? 30 : (cnNum(m[3].replace('分', '')) || 0)) : 0;
+    if (/下午|晚上|傍晚/.test(m[1] || '') && h < 12) h += 12;
+    if (!m[1] && h >= 1 && h <= 6) h += 12;
+    if (!(h >= 0 && h < 24)) return false; r.remind = `${pad(h)}:${pad(mi)}`;
   });
   // 週期
   const WDS = '(?:週|周|星期|禮拜)';
@@ -91,7 +98,7 @@ function ruleParse(text, base) {
     .replace(/^(的|把|在)+|(的|了)+$/g, '').trim();
   if (!name) name = String(text || '').trim();
   const understood = !!(r.freq || r.remind);
-  return { name, freq: r.freq || 'once', days: r.days, monthday: r.monthday, date: r.date || '', remind: r.remind || '', note: '', tip: '', understood,
+  return { name, freq: r.freq || 'once', days: r.days, monthday: r.monthday, date: r.date || '', remind: r.remind || '', due: r.due || '', note: '', tip: '', understood,
     interval: r.interval, monthMode: r.monthMode, nths: r.nths, nthWds: r.nthWds, yearMonth: r.yearMonth, appearDays };
 }
 
@@ -155,7 +162,8 @@ function prompt(text, base) {
   「每月除了第二週以外的週四」= nths [1,3,4]、nthWds [3]
 - yearMonth：yearly 的月份 1~12，沒有給 1
 - date：once 的期限 YYYY-MM-DD，沒說給 ""
-- remind："HH:MM" 24 小時制，沒說給 ""；上班時間說「三點」指 15:00
+- remind："HH:MM" 24 小時制的提醒時間，沒說給 ""；上班時間說「三點」指 15:00
+- due："HH:MM" 截止時間，說「12點前要交」這種給 "12:00"，沒說給 ""
 - appearDays：once 才用。說「當天／那天／到時候再提醒」給 0；「提前 N 天／前 N 天提醒」給 N；沒說給 null
 - note：句子裡額外的細節，沒有給 ""
 - tip：值得提醒的話給一句 25 字以內建議，沒有給 ""
@@ -168,6 +176,7 @@ function clean(x, text) {
     monthday: Math.min(31, Math.max(1, parseInt(x.monthday) || 1)),
     date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : '',
     remind: /^\d{2}:\d{2}$/.test(x.remind || '') ? x.remind : '',
+    due: /^\d{2}:\d{2}$/.test(x.due || '') ? x.due : '',
     note: String(x.note || '').slice(0, 200), tip: String(x.tip || '').slice(0, 60),
     interval: +x.interval === 2 ? 2 : 1, monthMode: x.monthMode === 'nth' ? 'nth' : 'day',
     nths: (Array.isArray(x.nths) ? x.nths : [x.nth]).map(Number).filter(n => [1, 2, 3, 4, -1].includes(n)),

@@ -398,7 +398,9 @@ function taskHtml(it, sec){
   if (sec==='quick') pills.push(`<span class="pill ${it.age>=2&&!it.done?'warn':''}">${esc(it.ageLabel)}</span>`);
   else if (sec!=='deadline' && sec!=='week' && sec!=='later') pills.push(`<span>${esc(it.freq)}</span>`);
   if (it.skipped && !it.done) pills.unshift(`<span class="pill">${it.carriedTo?'移到明天':'今天不用'}</span>`);
+  if (it.overdue) pills.unshift(`<span class="pill late">已逾時</span>`);
   if (it.remind) pills.push(`<span>⏰ ${esc(it.remind)}</span>`);
+  if (it.due) pills.push(`<span>截止 ${esc(it.due)}</span>`);
   if (it.snooze) pills.push(`<span>🔔 ${esc(it.snooze.slice(5).replace('T',' ').replace('-','/'))}</span>`);
   if (it.actionLabel) pills.push(`<span>${esc(it.actionLabel)}</span>`);
   return `<div class="task ${it.done?'done':''} ${open?'open':''} ${it.past?'past':''} ${it.skipped&&!it.done?'skip':''}" data-id="${it.id}" data-occ="${esc(it.occ)}">
@@ -464,7 +466,7 @@ let ED=null;
 const FREQS=[['daily','每天'],['weekly','每週'],['monthly','每月'],['yearly','每年'],['monthend','月底'],['once','有期限']];
 const NTH=[[1,'第一個'],[2,'第二個'],[3,'第三個'],[4,'第四個'],[-1,'最後一個']];
 const MODES=[['none','不用開'],['file','固定檔案'],['pattern','依日期找'],['latest','資料夾最新']];
-function blankTask(){ return {id:'',name:'',note:'',freq:'daily',days:[0,1,2,3,4],monthday:1,date:'',remind:'',
+function blankTask(){ return {id:'',name:'',note:'',freq:'daily',days:[0,1,2,3,4],monthday:1,date:'',remind:'',due:'',
   interval:1,anchor:'',monthMode:'day',nths:[1],nthWds:[(new Date().getDay()+6)%7],yearMonth:new Date().getMonth()+1,
   action:{mode:'none',path:'',pattern:'',folder:'',filter:'*',askDate:false}}; }
 function openEditor(t){
@@ -495,12 +497,13 @@ function nextNth(e){
   return out.join('、') || '（這個組合找不到日期）'; }
 /* 時間選單：時＋分，預設整點 */
 function timePick(id, val, allowNone){
+  const noneLabel = id==='edD' ? '不設定' : '不提醒';
   const [h,m] = (val||'').split(':');
   const hours=[]; for(let i=6;i<=22;i++) hours.push(i);
   if (h && !hours.includes(+h)) hours.push(+h), hours.sort((a,b)=>a-b);
   const mins=['00','10','15','20','30','40','45','50']; if (m && !mins.includes(m)) mins.push(m), mins.sort();
   const lab = x => x<12 ? `上午 ${x} 點` : x===12 ? '中午 12 點' : `下午 ${x-12} 點`;
-  return `<div class="line"><select class="inp" id="${id}H" style="flex:1.4">${allowNone?`<option value="">不提醒</option>`:''}${hours.map(x=>`<option value="${x}" ${h!==undefined&&h!==''&&+h===x?'selected':''}>${lab(x)}</option>`).join('')}</select>
+  return `<div class="line"><select class="inp" id="${id}H" style="flex:1.4">${allowNone?`<option value="">${noneLabel}</option>`:''}${hours.map(x=>`<option value="${x}" ${h!==undefined&&h!==''&&+h===x?'selected':''}>${lab(x)}</option>`).join('')}</select>
     <select class="inp" id="${id}M" style="flex:1" ${val?'':'disabled'}>${mins.map(x=>`<option value="${x}" ${(m||'00')===x?'selected':''}>${x} 分</option>`).join('')}</select></div>`;
 }
 function bindTimePick(id, cb){
@@ -557,7 +560,9 @@ function drawEditor(){
     <div><span class="lab">任務名稱</span><input class="inp" id="edName" value="${esc(e.name)}" placeholder="例如：日食材比對"></div>
     <div><span class="lab">多久做一次</span><div class="seg" id="edFreq">${FREQS.map(([k,l])=>`<button data-f="${k}" class="${e.freq===k?'on':''}">${l}</button>`).join('')}</div></div>
     ${freqExtra}
-    <div><span class="lab">提醒時間</span>${timePick('edR', e.remind, true)}</div>
+    <div><span class="lab">提醒時間（到了會在螢幕最上面跳出來）</span>${timePick('edR', e.remind, true)}</div>
+    <div><span class="lab">截止時間（選填）</span>${timePick('edD', e.due, true)}
+      <div class="hint" style="margin-top:4px">截止前 5 分鐘會再提醒最後一次；過了還沒完成，會標成「已逾時」</div></div>
     <div><span class="lab">按「打開」時要開什麼</span><div class="seg" id="edMode">${MODES.map(([k,l])=>`<button data-m="${k}" class="${a.mode===k?'on':''}">${l}</button>`).join('')}</div></div>
     ${act}
     ${isXl?`<label class="cb"><input type="checkbox" id="edAsk" ${a.askDate?'checked':''}> 按下去時先讓我選日期</label>
@@ -573,6 +578,7 @@ function drawEditor(){
   }
   $('#edNote').oninput = ev => e.note = ev.target.value;
   bindTimePick('edR', v => e.remind = v);
+  bindTimePick('edD', v => e.due = v);
   box.querySelectorAll('[data-iv]').forEach(b=>b.onclick=()=>{ e.interval=+b.dataset.iv; if(e.interval===2 && !e.anchor) e.anchor=iso(new Date()); drawEditor(); });
   box.querySelectorAll('[data-anc]').forEach(b=>b.onclick=()=>{ const d=new Date(); if(b.dataset.anc==='1') d.setDate(d.getDate()+7); e.anchor=iso(d); drawEditor(); });
   box.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{ const v=b.dataset.ap; e.appearDays = v==='now' ? null : v==='day' ? 0 : (+e.appearDays>0 ? e.appearDays : 1); drawEditor(); });
@@ -619,7 +625,7 @@ async function quickFill(){
   e.appearDays = (x.appearDays==null || x.appearDays==='') ? null : +x.appearDays;
   if (+e.interval===2 && !e.anchor) e.anchor=iso(new Date());
   e.date = x.date || (e.freq==='once' ? e.date : '');
-  e.remind = x.remind || '';
+  e.remind = x.remind || ''; e.due = x.due || '';
   if (x.note && !e.note) e.note = x.note;
   e._tip = x.tip || '';
   const parts=[];
@@ -895,6 +901,7 @@ function askTour(){
 const TOUR = [
   { sel:'.drag', t:'這是你的每日清單', p:'它會一直待在桌面旁邊。抓住這一排標題可以拖到你想要的位置。上面會顯示今天完成了幾件。' },
   { sel:'.task .chk', t:'做完了就點圓圈', p:'點一下打勾，再點一次可以取消。每件事幾點做完都會自動記錄下來。' },
+  { sel:'.task .chk', t:'提醒會跳到最上面', p:'設了提醒時間的事，時間到會在螢幕最上面跳出一張卡片：往左滑＝5 分鐘後再提醒，往右滑＝完成。有截止時間的，截止前 5 分鐘會最後提醒一次，過了還沒做會變成「已逾時」。' },
   { sel:'.task .tx', t:'點名字可以展開', p:'會看到備註，還有「提醒我…」（選幾分鐘後、明天或任何一天幾點再提醒）和「編輯」。' },
   { sel:'.task .go', t:'「打開」一鍵開檔', p:'設定好之後，按這裡就會打開這件事要用的檔案、資料夾或網址，連「今天日期的檔案」都會自己找。' },
   { sel:'.sec-h', t:'區塊可以收起來', p:'「每日」「有期限」「本週其他」的標題點一下就會收合，再點一次打開。' },

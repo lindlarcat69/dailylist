@@ -74,7 +74,7 @@ const DEFAULT_SETTINGS = { name: '', opacity: 0.72, fontScale: 1, bgOn: true, bg
   width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null };
 
 let D = { settings: { ...DEFAULT_SETTINGS }, tasks: [], done: {}, skipped: {}, moved: {}, doneAt: {}, snooze: {}, reminded: {}, lastSeen: '', firstRun: true,
-  promoteAsked: {}, deleted: {}, cloud: {} };
+  promoteAsked: {}, deleted: {}, cloud: {}, overdue: {}, alarm: {} };
 
 function migrateOld() {
   // 從舊的 Python 版搬資料過來
@@ -102,7 +102,7 @@ function load() {
       D = Object.assign(D, x);
       D.settings = Object.assign({ ...DEFAULT_SETTINGS }, x.settings || {});
       if (x.settings && x.settings.width > 440) D.settings.width = 360;
-      for (const k of ['done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted', 'cloud']) D[k] = D[k] || {};
+      for (const k of ['done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted', 'cloud', 'overdue', 'alarm']) D[k] = D[k] || {};
       if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');
       for (const t of D.tasks) { const a = blankAction(); Object.assign(a, t.action || {}); delete a.macro; delete a.macroOn; t.action = a; }
     } catch (e) {
@@ -209,7 +209,8 @@ function item(t, occ, extra = {}) {
   const a = t.action || {};
   return Object.assign({ id: t.id, occ, name: t.name, note: t.note || '', done: has('done', t.id, occ), freq: freqLabel(t),
     remind: t.remind || '', action: (a.mode || 'none') !== 'none', actionLabel: actionLabel(t), askDate: !!a.askDate,
-    snooze: D.snooze[t.id] || '', forDate: t.forDate || '', skipped: has('skipped', t.id, occ), carriedTo: has('moved', t.id, occ) }, extra);
+    snooze: D.snooze[t.id] || '', forDate: t.forDate || '', skipped: has('skipped', t.id, occ), carriedTo: has('moved', t.id, occ),
+    due: t.due || '', overdue: has('overdue', t.id, occ) && !has('done', t.id, occ) }, extra);
 }
 function buildView() {
   const d = today(), mon = addDays(d, -wd(d));
@@ -527,34 +528,99 @@ function ensureStartMenuShortcut() {
 }
 
 // ───────── 提醒 ─────────
-function fireReminder(t) {
-  const occ = t.freq === 'once' ? onceOcc(t) : d2s(today());
-  send({ kind: 'remind', task: item(t, occ) });
-  if (S().toast && Notification.isSupported()) {
-    const n = new Notification({ title: '提醒：' + t.name, body: t.note || '點這裡打開清單', icon: ICON, silent: false });
-    n.on('click', () => showWindow());
-    n.show();
-  }
-  showWindow();
+// ───────── 鬧鐘式提醒（最上層的小卡片：左滑貪睡、右滑完成） ─────────
+const ALARMS = new Map();          // key → 卡片內容
+let alarmWin = null;
+const hm2min = hm => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+const min2hm = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
+function alarmState(key) { D.alarm = D.alarm || {}; return (D.alarm[key] = D.alarm[key] || {}); }
+function alarmCard(t, occ, phase) {
+  return { key: t.id + '|' + occ, id: t.id, occ, name: t.name, note: t.note || '', phase,
+    remind: t.remind || '', due: t.due || '', action: (t.action || {}).mode && t.action.mode !== 'none', askDate: !!(t.action || {}).askDate };
 }
+function showAlarm(card) {
+  ALARMS.set(card.key, card);
+  if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
+    const title = card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    n.on('click', () => showWindow()); n.show();
+  }
+  if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
+  const wa = screen.getPrimaryDisplay().workArea, W = 400, H = 250;
+  alarmWin = new BrowserWindow({ width: W, height: H, x: wa.x + Math.round((wa.width - W) / 2), y: wa.y + 8,
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false, maximizable: false, minimizable: false,
+    fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, title: '提醒', icon: ICON,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+  alarmWin.setAlwaysOnTop(true, 'screen-saver');
+  alarmWin.loadFile(path.join(__dirname, 'alarm.html'));
+  alarmWin.webContents.once('did-finish-load', () => { sendAlarms(); alarmWin.showInactive(); });
+  alarmWin.on('closed', () => { alarmWin = null; });
+}
+function sendAlarms() {
+  if (!alarmWin || alarmWin.isDestroyed()) return;
+  if (!ALARMS.size) { alarmWin.close(); return; }
+  alarmWin.webContents.send('ev', { kind: 'alarms', list: [...ALARMS.values()] });
+}
+function dropAlarm(key) { ALARMS.delete(key); sendAlarms(); }
+function dropAlarmsFor(id) { for (const k of [...ALARMS.keys()]) if (k.startsWith(id + '|')) ALARMS.delete(k); sendAlarms(); }
+
 let lastDaySeen = d2s(today());
 function tick() {
   try {
-    const d = today(), ds = d2s(d), hm = nowHM(), now = nowISO();
-    if (ds !== lastDaySeen) { lastDaySeen = ds; backup(); APPROVED = null; send({ kind: 'newday' }); }
+    const d = today(), ds = d2s(d), nowMs = Date.now(), now = nowISO();
+    const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+    if (ds !== lastDaySeen) { lastDaySeen = ds; backup(); APPROVED = null; D.alarm = {}; ALARMS.clear(); sendAlarms(); send({ kind: 'newday' }); }
     let changed = false;
     for (const t of D.tasks.slice()) {
+      // 「提醒我…」設定的單次提醒
       const sz = D.snooze[t.id];
-      if (sz) { if (sz <= now) { delete D.snooze[t.id]; changed = true; fireReminder(t); } continue; }
-      const r = t.remind;
-      if (!r || r > hm || D.reminded[t.id] === ds) continue;
-      if (t.freq === 'once') {
-        const dd = s2d(t.date); if (!dd || has('done', t.id, onceOcc(t))) continue;
-        const ap = t.appearDays != null && t.appearDays !== '' ? +t.appearDays : 0;   // 提前幾天出現，就從那天開始提醒
-        if (d < addDays(dd, -ap)) continue;
+      if (sz && sz <= now) {
+        delete D.snooze[t.id]; changed = true;
+        const occ = t.freq === 'once' ? onceOcc(t) : ds;
+        if (!has('done', t.id, occ)) showAlarm(alarmCard(t, occ, 'remind'));
+        continue;
       }
-      else if (!isDue(t, d) || has('done', t.id, ds) || has('skipped', t.id, ds)) continue;
-      D.reminded[t.id] = ds; changed = true; fireReminder(t);
+      // 今天這件事該不該提醒
+      let occ;
+      if (t.freq === 'once') {
+        const dd = s2d(t.date); occ = onceOcc(t);
+        if (!dd || has('done', t.id, occ) || has('skipped', t.id, occ)) continue;
+        const ap = t.appearDays != null && t.appearDays !== '' ? +t.appearDays : 0;
+        if (d < addDays(dd, -ap) || dd < d) continue;
+        if (dd > d && t.due) { /* 截止時間只在當天算 */ }
+      } else {
+        if (!isDue(t, d)) continue;
+        occ = ds;
+        if (has('done', t.id, occ) || has('skipped', t.id, occ)) continue;
+      }
+      const key = t.id + '|' + occ, st = alarmState(key);
+      const isDueDay = t.freq !== 'once' || t.date === ds;
+      const due = isDueDay ? hm2min(t.due) : null, rem = hm2min(t.remind);
+      // 1. 過了截止時間：變成逾時
+      if (due != null && nowMin >= due + 1) {
+        if (!st.overdue) {
+          st.overdue = true; changed = true;
+          D.overdue = D.overdue || {}; mark('overdue', t.id, occ, true);
+          showAlarm(alarmCard(t, occ, 'overdue'));
+          send({ kind: 'refresh' });
+        }
+        continue;
+      }
+      // 2. 截止前 5 分鐘：最後提醒（不管有沒有在貪睡）
+      if (due != null && nowMin >= due - 5 && !st.final) {
+        st.final = true; st.snoozeUntil = 0; changed = true;
+        showAlarm(alarmCard(t, occ, 'final')); continue;
+      }
+      // 3. 貪睡時間到了
+      if (st.snoozeUntil && nowMs >= st.snoozeUntil) {
+        st.snoozeUntil = 0; changed = true;
+        showAlarm(alarmCard(t, occ, st.final ? 'final' : 'remind')); continue;
+      }
+      // 4. 提醒時間到了（電腦比較晚打開，也會馬上跳出來）
+      if (rem != null && nowMin >= rem && !st.shown && !st.snoozeUntil) {
+        st.shown = true; changed = true; D.reminded[t.id] = ds;
+        showAlarm(alarmCard(t, occ, 'remind'));
+      }
     }
     if (changed) save();
   } catch (e) { logError('tick：' + (e.stack || e)); }
@@ -618,7 +684,7 @@ async function checkClip() {
 }
 
 // ───────── 雲端同步（資料在主程式，Firebase 連線在畫面那邊） ─────────
-const SYNC_KEYS = ['tasks', 'done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted'];
+const SYNC_KEYS = ['tasks', 'done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted', 'overdue'];
 let applying = false, syncTimer = null;
 function syncPayload() {
   const o = {};
@@ -647,7 +713,7 @@ function mergeRemote(r) {
   for (const t of (D.tasks || [])) { const o = byId.get(t.id); if (!o || (t.mtime || 0) >= (o.mtime || 0)) byId.set(t.id, t); }
   D.tasks = [...byId.values()].filter(t => !del[t.id] || (t.mtime || 0) > del[t.id]);
   D.deleted = del;
-  for (const k of ['done', 'skipped', 'moved']) {
+  for (const k of ['done', 'skipped', 'moved', 'overdue']) {
     const out = { ...(r[k] || {}) };
     for (const [id, l] of Object.entries(D[k] || {})) out[id] = [...new Set([...(out[id] || []), ...l])].slice(-120);
     D[k] = out;
@@ -736,6 +802,7 @@ const API = {
     mark('done', t.id, b.occ, on);
     if (on) { D.doneAt[k] = new Date().toISOString(); delete D.snooze[t.id]; } else delete D.doneAt[k];
     const keys = Object.keys(D.doneAt); if (keys.length > 400) keys.sort((a, c) => D.doneAt[a].localeCompare(D.doneAt[c])).slice(0, keys.length - 300).forEach(x => delete D.doneAt[x]);
+    if (on) { dropAlarmsFor(t.id); if (D.overdue && D.overdue[t.id]) mark('overdue', t.id, b.occ, false); }
     save(); writeLog(t, on ? '完成' : '取消完成', b.occ);
     return { ok: true };
   },
@@ -827,6 +894,21 @@ const API = {
   'ai/openPage'() { shell.openExternal(AISTUDIO_URL); return { ok: true }; },
   'ai/guideClose'() { if (guideWin) guideWin.close(); return { ok: true }; },
   seen(b) { S().seenVersion = b.v || VERSION; applying = true; try { save(); } finally { applying = false; } return { ok: true }; },
+  'alarm/list'() { return { list: [...ALARMS.values()] }; },
+  'alarm/act'(b) {
+    const card = ALARMS.get(b.key); if (!card) return { ok: false };
+    const t = task(card.id); const st = alarmState(b.key);
+    if (b.act === 'snooze') { st.snoozeUntil = Date.now() + 5 * 60 * 1000; dropAlarm(b.key); }
+    else if (b.act === 'done') {
+      if (t) { mark('done', t.id, card.occ, true); D.doneAt[t.id + '|' + card.occ] = new Date().toISOString();
+        writeLog(t, card.phase === 'overdue' ? '逾時完成' : '完成', card.occ); }
+      dropAlarm(b.key); send({ kind: 'refresh' });
+    }
+    else if (b.act === 'dismiss') { st.dismissed = true; dropAlarm(b.key); }
+    else if (b.act === 'open') { showWindow(); }
+    save();
+    return { ok: true };
+  },
   'cloud/bind'(b) {
     if (D.cloud.uid && D.cloud.uid !== b.uid) { clearUserData(); D.cloud.hash = ''; D.cloud.rev = 0; }
     Object.assign(D.cloud, { uid: b.uid, name: b.name, role: b.role, localOnly: false });
@@ -908,7 +990,7 @@ else {
     createWindow();
     buildTray();
     setupUpdater();
-    setInterval(tick, 20000);
+    setInterval(tick, 15000);
     setTimeout(tick, 3000);
     if (process.env.DL_SHOT) runShots(process.env.DL_SHOT);
   });
@@ -920,7 +1002,19 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
-  await wait(5000);
-  send({ kind: 'updating', version: '4.0.6' }); await wait(500); send({ kind: 'updatingProgress', percent: 63 }); await wait(500); await shot('up');
+  await wait(4000);
+  const n = new Date(), m = n.getHours() * 60 + n.getMinutes();
+  const days = [0, 1, 2, 3, 4, 5, 6];
+  D.tasks.push(mkTask('交本週成本統計給經理', 'daily', { days, remind: min2hm(Math.max(0, m - 1)), note: '週五中午前' }));
+  D.tasks.push(mkTask('SGS 收樣', 'daily', { days, due: min2hm(m + 3) }));
+  D.tasks.push(mkTask('回覆營養師', 'daily', { days, due: min2hm(Math.max(0, m - 2)) }));
+  save(); tick(); await wait(2500);
+  if (alarmWin) await shot('al1', alarmWin);
+  await alarmWin.webContents.executeJavaScript(`document.querySelector('#bl').click(); 1`); await wait(1200);
+  if (alarmWin) await shot('al2', alarmWin);
+  await alarmWin.webContents.executeJavaScript(`document.querySelector('#br').click(); 1`); await wait(1200);
+  if (alarmWin) await shot('al3', alarmWin);
+  await win.webContents.executeJavaScript(`load(); 1`); await wait(800); await shot('al4');
+  console.log('ALARMS', ALARMS.size, JSON.stringify(D.alarm));
   quitting = true; app.exit(0);
 }

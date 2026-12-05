@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>提醒</title>
+<style>
+:root{--ink:#1A1608;--ink2:#3E3720;--ink3:#6B6244;--accent:#1F6F5C;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none}
+body{font-family:"Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;color:var(--ink);font-size:15px}
+button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;background:none;color:inherit}
+.wrap{position:fixed;inset:10px 10px 14px;display:flex;flex-direction:column}
+.drag{height:14px;-webkit-app-region:drag}
+.stack{position:relative;flex:1}
+.back{position:absolute;left:14px;right:14px;top:10px;bottom:-6px;border-radius:20px;background:rgba(255,252,244,.75);box-shadow:0 2px 8px rgba(40,25,0,.2)}
+.card{position:absolute;inset:0;border-radius:20px;background:#FFFCF4;box-shadow:0 6px 22px rgba(40,25,0,.32),0 0 0 .5px rgba(60,40,0,.25);
+  padding:16px 18px 14px;display:flex;flex-direction:column;gap:6px;touch-action:none;cursor:grab;overflow:hidden;
+  animation:drop .45s var(--ease)}
+@keyframes drop{from{transform:translateY(-30px);opacity:0}to{transform:none;opacity:1}}
+.card.final{background:#FFF4DE;box-shadow:0 6px 22px rgba(120,60,0,.35),0 0 0 2px #E9B272}
+.card.overdue{background:#FDE7E1;box-shadow:0 6px 22px rgba(120,30,10,.35),0 0 0 2px #D9826A}
+.top{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--ink3)}
+.top b{font-weight:500;color:var(--accent)}
+.final .top b{color:#8A4B0F} .overdue .top b{color:#8A2F17}
+.top .cnt{margin-left:auto;background:rgba(60,45,0,.08);border-radius:9px;padding:1px 8px}
+.n{font-size:1.35rem;font-weight:500;line-height:1.35}
+.sub{font-size:.9rem;color:var(--ink2)}
+.hint{font-size:.78rem;color:var(--ink3);margin-top:auto}
+.btns{display:flex;gap:8px}
+.btns button{flex:1;height:40px;border-radius:12px;font-size:.9rem}
+.l{background:rgba(60,45,0,.08);color:var(--ink2)}
+.r{background:var(--accent);color:#fff}
+.overdue .r{background:#8A2F17}
+.stamp{position:absolute;top:14px;font-size:.85rem;border:2px solid;border-radius:10px;padding:1px 9px;opacity:0;background:rgba(255,255,255,.7)}
+.stamp.sr{right:16px;color:var(--accent)} .stamp.sl{left:16px;color:#8A4B0F}
+.open{font-size:.8rem;color:var(--ink3);text-decoration:underline;align-self:flex-start;padding:0}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="drag"></div><div class="stack" id="stack"></div></div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let list = [], busy = false;
+function label(c){
+  if (c.phase==='overdue') return { tag:'⏰ 已逾時，還沒完成', l:'知道了', r:'已經完成', sl:'知道了', sr:'完成', hint:`截止時間 ${c.due} 已經過了。往右滑：其實做完了　往左滑：知道了` };
+  if (c.phase==='final') return { tag:`⚠ 最後提醒・${c.due} 前`, l:'5 分鐘後', r:'完成了', sl:'5 分鐘後', sr:'完成', hint:'往左滑：5 分鐘後再提醒　往右滑：完成' };
+  return { tag:`🔔 提醒${c.remind?'・'+c.remind:''}`, l:'5 分鐘後', r:'完成了', sl:'5 分鐘後', sr:'完成', hint:`往左滑：5 分鐘後再提醒　往右滑：完成${c.due?`（${c.due} 前要完成）`:''}` };
+}
+function draw(){
+  const c = list[0]; if (!c) { $('#stack').innerHTML=''; return; }
+  const L = label(c);
+  $('#stack').innerHTML = `${list.length>1?'<div class="back"></div>':''}
+    <div class="card ${c.phase}" id="card">
+      <span class="stamp sr" id="sr">${L.sr}</span><span class="stamp sl" id="sl">${L.sl}</span>
+      <div class="top"><b>${L.tag}</b>${list.length>1?`<span class="cnt">還有 ${list.length-1} 個</span>`:''}</div>
+      <div class="n">${esc(c.name)}</div>
+      ${c.note?`<div class="sub">${esc(c.note)}</div>`:''}
+      <button class="open" id="open">打開清單</button>
+      <div class="hint">${L.hint}</div>
+      <div class="btns"><button class="l" id="bl">← ${L.l}</button><button class="r" id="br">${L.r} →</button></div>
+    </div>`;
+  const el=$('#card'); let x0=0, dx=0, drag=false;
+  const setX=(v,anim)=>{ el.style.transition=anim?'transform .3s var(--ease)':'none'; el.style.transform=`translateX(${v}px) rotate(${v/22}deg)`;
+    $('#sr').style.opacity=Math.max(0,Math.min(1,v/90)); $('#sl').style.opacity=Math.max(0,Math.min(1,-v/90)); };
+  el.onpointerdown=e=>{ if(e.target.closest('button')) return; drag=true; x0=e.clientX; dx=0; el.setPointerCapture(e.pointerId); el.style.cursor='grabbing'; };
+  el.onpointermove=e=>{ if(!drag) return; dx=e.clientX-x0; setX(dx,false); };
+  el.onpointerup=el.onpointercancel=()=>{ if(!drag) return; drag=false; el.style.cursor='';
+    if (dx>90) act(true); else if (dx<-90) act(false); else setX(0,true); };
+  $('#bl').onclick=()=>act(false); $('#br').onclick=()=>act(true);
+  $('#open').onclick=()=>window.dl.api('alarm/act',{key:c.key, act:'open'});
+  function act(right){
+    if (busy) return; busy=true; setX(right?520:-520,true);
+    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : 'snooze');
+    setTimeout(async()=>{ await window.dl.api('alarm/act',{key:c.key, act:a}); busy=false; }, 260);
+  }
+}
+window.dl.onEvent(e => { if (e.kind==='alarms'){ list = e.list; draw(); } });
+window.dl.api('alarm/list').then(r => { list = r.list || []; draw(); });
+</script>
+</body>
+</html>
