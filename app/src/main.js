@@ -71,7 +71,7 @@ function templateTasks() {
   ];
 }
 const DEFAULT_SETTINGS = { name: '', opacity: 0.72, fontScale: 1, bgOn: true, bgInterval: 30, onTop: false, autostart: true,
-  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null };
+  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null, learn: true };
 
 let D = { settings: { ...DEFAULT_SETTINGS }, tasks: [], done: {}, skipped: {}, moved: {}, doneAt: {}, snooze: {}, reminded: {}, lastSeen: '', firstRun: true,
   promoteAsked: {}, deleted: {}, cloud: {}, overdue: {}, alarm: {} };
@@ -534,6 +534,44 @@ function ensureStartMenuShortcut() {
 // ───────── 鬧鐘式提醒（最上層的小卡片：左滑貪睡、右滑完成） ─────────
 const ALARMS = new Map();          // key → 卡片內容
 let alarmWin = null;
+// ───────── 學習模式 ─────────
+const Learn = require('./learn');
+let LEARN = null;
+const learnOn = () => S().learn !== false && !!D.learnAsked;
+function actionKeys(t) {
+  const a = t.action || {}, d = today(), out = [];
+  try {
+    const f = a.mode === 'file' ? a.path : a.mode === 'pattern' ? a.pattern : '';
+    if (f && !isUrl(f)) out.push(...Learn.keysOf({ kind: 'file', path: expand(f, d) }).filter(k => k[0].startsWith('n:')));
+    if (a.mode === 'latest' && a.folder) { const dir = expand(a.folder, d); out.push(['d:' + dir.toLowerCase(), path.basename(dir) + ' 資料夾']); }
+  } catch (e) {}
+  return out;
+}
+// 今天還沒做完、可以偵測的事
+function learnDue() {
+  const d = today(), ds = d2s(d), out = [];
+  for (const t of allTasks()) {
+    if (t.quick) continue;
+    let occ = null;
+    if (t.freq === 'once') { occ = onceOcc(t); const dd = s2d(t.date); if (!dd || (dd - d) / 864e5 > 30 || (d - dd) / 864e5 > 14) continue; }
+    else if (isDue(t, d)) occ = ds; else continue;
+    if (has('done', t.id, occ) || has('skipped', t.id, occ)) continue;
+    out.push({ id: t.id, name: t.name, occ, keys: actionKeys(t) });
+  }
+  return out;
+}
+function learnDetect(x, label, auto) {
+  const t = task(x.id); if (!t) return;
+  if (auto) {
+    mark('done', t.id, x.occ, true); D.doneAt[t.id + '|' + x.occ] = new Date().toISOString(); dropAlarmsFor(t.id);
+    if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ: x.occ, s: 'done' });
+    writeLog(t, '自動打勾（學習模式）', x.occ); save(); send({ kind: 'refresh' });
+    notify('🔍 已自動打勾：' + t.name, `偵測到你用完「${label}」。不對的話，在清單上再點一次圓圈取消。`);
+    return;
+  }
+  showAlarm({ ...alarmCard(t, x.occ, 'detect'), key: t.id + '|' + x.occ + '|d', label });
+}
+
 const hm2min = hm => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
 const min2hm = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 function alarmState(key) { D.alarm = D.alarm || {}; return (D.alarm[key] = D.alarm[key] || {}); }
@@ -544,8 +582,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -885,7 +923,7 @@ const API = {
     return { settings: S(), view: buildView(), tasks: D.tasks, firstRun: D.firstRun, bgs, bgBase: BG_DIR, version: VERSION, desktop: DESKTOP(), native: true, collapsed,
       cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty,
         remember: D.cloud.remember !== false, lastName: S().lastLoginName || '' },
-      sent: sentView(), asgN: ASG.length,
+      sent: sentView(), asgN: ASG.length, learn: { on: learnOn(), asked: !!D.learnAsked },
       updateReady, seenVersion: S().seenVersion || '', inbox: D.inbox || [],
       aiOn: !!k, aiMask: k ? k.slice(0, 4) + '••••••' + k.slice(-4) : '' };
   },
@@ -910,7 +948,7 @@ const API = {
     mark('done', t.id, b.occ, on);
     if (on) { D.doneAt[k] = new Date().toISOString(); delete D.snooze[t.id]; } else delete D.doneAt[k];
     const keys = Object.keys(D.doneAt); if (keys.length > 400) keys.sort((a, c) => D.doneAt[a].localeCompare(D.doneAt[c])).slice(0, keys.length - 300).forEach(x => delete D.doneAt[x]);
-    if (on) { dropAlarmsFor(t.id); if (D.overdue && D.overdue[t.id]) mark('overdue', t.id, b.occ, false); }
+    if (on) { dropAlarmsFor(t.id); if (D.overdue && D.overdue[t.id]) mark('overdue', t.id, b.occ, false); if (LEARN && learnOn() && !t.quick) LEARN.onDone(t.id); }
     if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ: b.occ, s: on ? 'done' : (has('overdue', t.id, b.occ) ? 'overdue' : null) });
     save(); writeLog(t, on ? '完成' : '取消完成', b.occ);
     return { ok: true };
@@ -956,6 +994,7 @@ const API = {
     if (s.autostart !== old.autostart) setAutostart(s.autostart);
     if (s.onTop !== old.onTop && win) win.setAlwaysOnTop(!!s.onTop);
     if ((s.width !== old.width || s.heightPct !== old.heightPct) && win && !collapsed) win.setBounds(expandedBounds());
+    if (s.learn !== old.learn && LEARN) LEARN.sync();
     return { ok: true };
   },
   folder(b) { const p = { bg: BG_DIR, data: DATA_DIR }[b.which]; if (p) shell.openPath(p); return { ok: true }; },
@@ -1016,6 +1055,16 @@ const API = {
     save(); return { ok: true, text: x.text };
   },
   'asg/sync'(b) { return asgSync(b); },
+  'learn/ack'(b) { D.learnAsked = new Date().toISOString(); S().learn = b.on !== false; save(); if (LEARN) LEARN.sync(); return { ok: true }; },
+  'learn/view'() {
+    const list = allTasks().filter(t => !t.quick && !(t.freq === 'once' && has('done', t.id, onceOcc(t))))
+      .map(t => ({ id: t.id, name: t.name, keys: actionKeys(t) }));
+    return { on: learnOn(), asked: !!D.learnAsked, win: process.platform === 'win32', running: LEARN ? LEARN.running : false,
+      list: LEARN ? LEARN.view(list) : [], recent: LEARN && learnOn() ? LEARN.recent() : [] };
+  },
+  'learn/auto'(b) { if (LEARN) LEARN.setAuto(b.id, !!b.on); return { ok: true }; },
+  'learn/forget'(b) { if (LEARN) LEARN.forget(b.id, b.k); return { ok: true }; },
+  'learn/clear'() { if (LEARN) LEARN.clearAll(); return { ok: true }; },
   'alarm/list'() { return { list: [...ALARMS.values()] }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
@@ -1024,10 +1073,12 @@ const API = {
     else if (b.act === 'done') {
       if (t) { mark('done', t.id, card.occ, true); D.doneAt[t.id + '|' + card.occ] = new Date().toISOString();
         if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ: card.occ, s: 'done' });
-        writeLog(t, card.phase === 'overdue' ? '逾時完成' : '完成', card.occ); }
-      dropAlarm(b.key); send({ kind: 'refresh' });
+        writeLog(t, card.phase === 'overdue' ? '逾時完成' : card.phase === 'detect' ? '完成（學習模式偵測）' : '完成', card.occ);
+        if (LEARN && learnOn()) LEARN.onDone(t.id); }
+      dropAlarmsFor(card.id); send({ kind: 'refresh' });
     }
     else if (b.act === 'dismiss') { st.dismissed = true; dropAlarm(b.key); }
+    else if (b.act === 'notyet') { if (LEARN) LEARN.notYet(card.id, card.occ); dropAlarm(b.key); }
     else if (b.act === 'open') { showWindow(); }
     save();
     return { ok: true };
@@ -1108,6 +1159,8 @@ else {
     if (!D.cloud) D.cloud = {};
     if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');
     buildAsg();   // 先用上次存的指派資料，沒網路也看得到
+    LEARN = Learn.createLearn({ dir: DATA_DIR, enabled: learnOn, dueTasks: learnDue, onDetect: learnDetect, log: logError });
+    LEARN.sync();
     ensureStartMenuShortcut();
     setTimeout(() => AI.warmUp(getKey()), 4000);   // 先問好要用哪個模型，第一次按「幫我填」就比較快
     if (D.firstRun === false) setAutostart(S().autostart);
@@ -1119,7 +1172,7 @@ else {
     if (process.env.DL_SHOT) runShots(process.env.DL_SHOT);
   });
   app.on('window-all-closed', () => {});
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => { quitting = true; if (LEARN) LEARN.stopWatch(); });
 }
 
 // 開發測試用：自動截圖
@@ -1127,25 +1180,36 @@ async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
   await wait(4000);
-  const ds = d2s(today()), iso = new Date(Date.now() - 3600e3).toISOString();
-  D.cloud.uid = 'me'; D.cloud.localOnly = true;
-  D.asgCache = { uid: 'me',
-    toMe: [{ id: 'a1', from: 'boss', fromName: '陳經理', to: ['me', 'b'], task: { name: '交成本表', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], remind: '11:00', due: '12:00' }, st: {}, created: iso },
-           { id: 'a2', from: 'me', fromName: '黃杰', to: ['me', 'x'], task: { name: '盤點冷凍庫', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6] }, st: {}, created: iso }],
-    sent: [{ id: 'a2', from: 'me', to: ['me', 'x', 'y'], toNames: { me: '黃杰', x: '小美', y: '阿明' }, task: { name: '盤點冷凍庫', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], due: '08:00' }, st: { x: { [ds]: { s: 'done', at: iso } } } },
-           { id: 'a3', from: 'me', to: ['x'], toNames: { x: '小美' }, task: { name: '月底報表', freq: 'once', date: d2s(addDays(today(), 3)) }, st: {} }] };
-  buildAsg();
-  const r = asgSync({ uid: 'me', toMe: D.asgCache.toMe, sent: D.asgCache.sent });
-  console.log('SYNC', JSON.stringify(r));
-  send({ kind: 'refresh' }); await wait(900);
-  await win.webContents.executeJavaScript(`closeModal(); document.querySelectorAll('.sec').forEach(s=>s.classList.add('open')); 1`); await wait(500); await shot('a1');
-  await win.webContents.executeJavaScript(`openAssign(); 1`); await wait(700); await shot('a2');
-  await win.webContents.executeJavaScript(`Cloud.current=()=>({uid:'me',name:'黃杰'}); MEMBERS.list=[{uid:'me',name:'黃杰',site:'林口'},{uid:'x',name:'小美',site:'林口'},{uid:'y',name:'阿明',site:'林口'},{uid:'z',name:'王大同',site:'崇光'}]; MEMBERS.at=Date.now(); document.querySelector('[data-ae=a2]').click(); 1`); await wait(800); await shot('a3');
-  await win.webContents.executeJavaScript(`closeSheet(); openEditor(null); 1`); await wait(600);
-  await win.webContents.executeJavaScript(`document.querySelector('[data-who=asg]').click(); document.querySelector('[data-to=x]').click(); 1`); await wait(600); await shot('a4');
-  // 被指派的人打勾
-  API.done({ id: 'as_a1', occ: ds, done: true });
-  console.log('TASKDEL', JSON.stringify(API['task/delete']({ id: 'as_a1' })));
-  console.log('SENT', JSON.stringify(sentView().map(a => [a.name, a.people.map(p => p.name + ':' + p.state)])));
+  D.cloud.localOnly = true; D.firstRun = false;
+  D.tasks.push({ note: '', monthday: 1, date: '', remind: '', action: blankAction(), id: 't_cost', name: '日食材比對', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], created: d2s(today()),
+    action: { ...blankAction(), mode: 'pattern', pattern: 'C:\\食材\\日食材比對{mm}{dd}.xlsx' } });
+  D.tasks.push({ note: '', monthday: 1, date: '', remind: '', action: blankAction(), id: 't_menu', name: '傳食登給營養師', freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6], created: d2s(today()) });
+  save(); send({ kind: 'refresh' });
+  await win.webContents.executeJavaScript(`closeModal(); load().then(()=>askLearn()); 1`); await wait(900); await shot('l1');
+  await win.webContents.executeJavaScript(`document.querySelector('#alGo').click(); 1`); await wait(900); await shot('l2');
+  console.log('ON', learnOn());
+  // 學：兩次打勾前都用了「食登表」
+  const realNow = Date.now; let off = 0; Date.now = () => realNow() + off;
+  for (let k = 0; k < 2; k++) {
+    LEARN.push({ kind: 'win', app: 'EXCEL', title: `食登表12${k}5.xlsx - Excel` });
+    LEARN.push({ kind: 'win', app: 'LINE', title: 'LINE' });
+    LEARN.onDone('t_menu');
+  }
+  console.log('SIG menu', JSON.stringify([...LEARN.signature('t_menu', [])]));
+  // 偵測：設定的檔案（今天日期）用完 → 2 分鐘後問
+  const ds = d2s(today()).slice(5).replace('-', '');
+  LEARN.push({ kind: 'win', app: 'EXCEL', title: `日食材比對${ds}.xlsx - Excel` });
+  LEARN.push({ kind: 'win', app: 'chrome', title: 'Google - Google Chrome' });
+  off = 3 * 60000; LEARN.loop();
+  // 自動打勾
+  LEARN.setAuto('t_menu', true);
+  off = 4 * 60000; LEARN.push({ kind: 'win', app: 'EXCEL', title: '食登表1206.xlsx - Excel' }); LEARN.push({ kind: 'win', app: 'chrome', title: 'x - Chrome' });
+  off = 7 * 60000; LEARN.loop();
+  Date.now = realNow;
+  console.log('ALARMS', JSON.stringify([...ALARMS.values()].map(c => [c.phase, c.name, c.label])));
+  console.log('menuDone', has('done', 't_menu', d2s(today())));
+  await wait(1500); if (alarmWin) await shot('l3', alarmWin);
+  send({ kind: 'refresh' }); await wait(600);
+  await win.webContents.executeJavaScript(`openLearn(); 1`); await wait(900); await shot('l4');
   quitting = true; app.exit(0);
 }

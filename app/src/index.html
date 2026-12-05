@@ -43,6 +43,12 @@ header{display:flex;align-items:center;gap:8px;padding:16px 14px 10px 18px}
 .drag{flex:1;min-width:0;cursor:default}
 .hello{font-size:1.2rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .date{font-size:.87rem;color:var(--ink2);margin-top:2px}
+.lrn{display:none;-webkit-app-region:no-drag;margin-top:4px;align-self:flex-start;font-size:.74rem;padding:1px 9px;border-radius:9px;background:#E6EEF8;color:#2F5684;border:0;cursor:pointer;font-family:inherit}
+.lrn.on{display:inline-block}
+.lk{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid rgba(60,45,0,.08);border-radius:14px;padding:10px 12px}
+.lk .kc{display:inline-flex;align-items:center;gap:4px;font-size:.8rem;padding:2px 4px 2px 9px;border-radius:9px;background:#E6EEF8;color:#2F5684;margin:0 4px 4px 0}
+.lk .kc.cand{background:rgba(60,45,0,.06);color:var(--ink3);padding-right:9px}
+.lk .kc button{border:0;background:transparent;color:inherit;cursor:pointer;font-size:.85rem;padding:0 4px}
 .hb{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;color:var(--ink2);transition:background .15s}
 .hb:hover{background:rgba(60,45,0,.07)}
 .hb svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -271,7 +277,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   <div id="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="bgl" id="bgA"></div><div class="bgl" id="bgB"></div></div>
   <div id="glass"></div>
   <header>
-    <div class="drag pywebview-drag-region"><div class="hello pywebview-drag-region" id="hello">每日工作清單</div><div class="date pywebview-drag-region" id="date"></div></div>
+    <div class="drag pywebview-drag-region"><div class="hello pywebview-drag-region" id="hello">每日工作清單</div><div class="date pywebview-drag-region" id="date"></div><button class="lrn" id="lrn" title="學習模式：看學到了什麼">🔍 學習中</button></div>
     <button class="hb" id="bInbox" title="手機傳來的" style="position:relative;display:none"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><b id="inboxN" class="badge"></b></button>
     <button class="hb" id="bAsg" title="我指派的任務" style="position:relative;display:none"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 11l2 2 4-4"/></svg><b id="asgN" class="badge" style="display:none"></b></button>
     <button class="hb" id="bAdd" title="新增任務"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -393,6 +399,7 @@ function render(){
   $('#hello').textContent = s.name ? `${greet()}，${s.name}` : '每日工作清單';
   const [dn, tn] = v.progress;
   $('#date').textContent = `${v.todayLabel}　今天完成 ${dn}/${tn}　${syncLabel()}`;
+  $('#lrn').classList.toggle('on', !!(S.learn && S.learn.on));
   $('#barI').style.width = tn ? (dn/tn*100)+'%' : '0';
   $('#tabN').textContent = Math.max(tn-dn,0);
   const nIn = (S.inbox||[]).length; $('#bInbox').style.display = nIn ? '' : 'none'; $('#inboxN').textContent = nIn;
@@ -790,6 +797,8 @@ function openSettings(){
       <button class="mini" id="stGuide">不知道在哪？點我，一步一步帶你拿</button>`}
       <div class="hint">金鑰只存在這台電腦，用的是你自己 Google 帳號的免費額度。輸入的句子會送到 Google 處理，請不要打學生或同事的個資。</div>
     </div>
+    <div class="set"><div>🔍 學習模式<small>學會每件事要用哪個檔案，用完會問你做完了沒。只存在這台電腦</small></div>${sw('stLearn', S.learn && S.learn.on)}</div>
+    <button class="mini" id="stLearnV">看學習模式學到了什麼</button>
     <div class="set"><div>永遠在最上層<small>不會被其他視窗蓋住</small></div>${sw('stTop', s.onTop)}</div>
     <div class="set"><div>開機自動打開</div>${sw('stAuto', s.autostart)}</div>
     <div class="set"><div>關機前檢查沒做完的<small>還有沒做完的會先跳出來問</small></div>${sw('stShut', s.shutdownCheck)}</div>
@@ -819,6 +828,8 @@ function openSettings(){
   $('#stAuto').onchange=ev=>put('autostart', ev.target.checked);
   $('#stShut').onchange=ev=>put('shutdownCheck', ev.target.checked);
   $('#stToast').onchange=ev=>put('toast', ev.target.checked);
+  $('#stLearn').onchange=async ev=>{ if (!S.learn.asked) await api('/api/learn/ack',{on:ev.target.checked}); else await put('learn', ev.target.checked); await load(); toast(ev.target.checked?'學習模式開啟了':'學習模式關掉了'); };
+  $('#stLearnV').onclick=()=>openLearn();
   $('#stBgF').onclick=()=>api('/api/folder',{which:'bg'});
   const kx=$('#stKeyX'); if(kx) kx.onclick=async()=>{ await api('/api/ai/clearKey'); await load(); openSettings(); toast('已移除金鑰'); };
   const kg=$('#stKeyGo'); if(kg) kg.onclick=async()=>{ kg.disabled=true; kg.textContent='檢查中…'; const r=await api('/api/ai/setKey',{key:$('#stKey').value}); kg.disabled=false; kg.textContent='儲存';
@@ -926,7 +937,7 @@ function openWelcome(){
     $('#card').querySelectorAll('[data-w]').forEach(x=>x.classList.toggle('on', x===b));
     $('#wcT').classList.toggle('open', mode==='tpl'); });
   setTimeout(()=>$('#wcN').focus(), 300);
-  $('#wcGo').onclick=async()=>{ await api('/api/init',{name:$('#wcN').value, template:mode, autostart:$('#wcA').checked}); closeModal(); await load(); setTimeout(askTour, 350); };
+  $('#wcGo').onclick=async()=>{ await api('/api/init',{name:$('#wcN').value, template:mode, autostart:$('#wcA').checked}); closeModal(); await load(); if (!S.learn.asked) { await new Promise(r=>setTimeout(r,300)); await askLearn(); } setTimeout(askTour, 350); };
 }
 
 /* ── 更新紀錄 ── */
@@ -946,6 +957,40 @@ async function showWhatsNew(){
     <button class="btn pri" id="wnOk" style="flex:none;height:44px">知道了</button>`);
   return new Promise(res => $('#wnOk').onclick = () => { closeModal(); res(true); });
 }
+
+/* ── 學習模式 ── */
+function askLearn(){
+  modal(`<div class="ct">🔍 學習模式</div>
+    <div class="cs" style="text-align:left;line-height:1.75">清單會在旁邊<b>觀察你用了哪些檔案</b>，慢慢學會每件事通常要開哪個檔。<br>
+      之後你用完那個檔案，右下角會跳一張小卡問你：<b>「做完了嗎？」</b>往右滑就打勾。</div>
+    <div class="tip" style="text-align:left"><span>🔒</span><span>它只看兩樣東西：<b>最上層視窗的標題</b>和<b>最近開過的檔案名稱</b>，不看檔案內容、不打字、不截圖。<br>
+      學到的東西<b>只存在這台電腦</b>，不會上傳。雲端只會同步「打勾了沒」，跟平常一樣。</span></div>
+    <div class="set"><div>開啟學習模式<small>隨時可以在齒輪裡關掉，或清掉學到的東西</small></div>${sw('alOn', true)}</div>
+    <button class="btn pri" id="alGo" style="flex:none;height:46px">好，開始</button>`);
+  return new Promise(res => $('#alGo').onclick = async () => {
+    const on = $('#alOn').checked; await api('/api/learn/ack',{on}); closeModal(); await load();
+    toast(on ? '學習模式開始了，標題下面會看到「🔍 學習中」' : '好的，學習模式先不開。想用的時候到齒輪打開'); res();
+  });
+}
+async function openLearn(){
+  const r = await api('/api/learn/view');
+  const list = r.list.filter(x=>x.sig.length||x.cand.length||x.n);
+  sheet('🔍 學習模式', `<div id="lrBody" style="display:flex;flex-direction:column;gap:10px">
+    <div class="set"><div>學習模式${r.on?'：開啟中':'：關閉'}<small>${!r.win?'（只有 Windows 電腦能偵測）':r.on?'在背景觀察你用了哪些檔案':'不會觀察，也不會跳出「做完了嗎」'}</small></div>${sw('lrOn', r.on)}</div>
+    <div class="hint">怎麼學：你每次打勾時，它會記下前 30 分鐘用過的檔案。同一個檔案出現兩次以上，就變成這件事的「線索」。有設定「打開」檔案的，一開始就有線索。之後你用完線索裡的檔案 2 分鐘，就會問你做完了沒。</div>
+    ${list.length ? list.map(x=>`<div class="lk"><div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-weight:600">${esc(x.name)}</b><span class="hint">學過 ${x.n} 次</span></div>
+      <div>${x.sig.length ? x.sig.map(k=>`<span class="kc">${k.from==='action'?'📂':'✓'} ${esc(k.label)}${k.from==='learn'?`<button data-fg="${esc(x.id)}" data-k="${esc(k.k)}" title="這個不準，忘掉">×</button>`:''}</span>`).join('') : '<span class="hint">還沒有線索</span>'}
+        ${x.cand.map(k=>`<span class="kc cand" title="再出現一次就會變成線索">觀察中：${esc(k.label)}（${k.c} 次）</span>`).join('')}</div>
+      ${x.sig.length?`<label class="cb" style="font-size:.85rem"><input type="checkbox" data-au="${esc(x.id)}" ${x.auto?'checked':''}> 偵測到就直接打勾（不用問我）</label>`:''}</div>`).join('')
+      : `<div class="hint" style="text-align:center;padding:14px 0">${r.on?'還沒學到東西。照平常一樣做事、打勾，幾天後這裡就會出現。':'學習模式關閉中。'}</div>`}
+    <div class="hint">📂＝你設定的「打開」檔案　✓＝學到的線索　按 × 可以叫它忘掉不準的線索。</div>
+    <button class="mini" id="lrClr" style="color:#8A2F17">清掉所有學到的東西</button></div>`, '');
+  $('#lrOn').onchange=async ev=>{ if (!r.asked) await api('/api/learn/ack',{on:ev.target.checked}); else await api('/api/settings',{learn:ev.target.checked}); await load(); openLearn(); };
+  document.querySelectorAll('[data-fg]').forEach(b=>b.onclick=async()=>{ await api('/api/learn/forget',{id:b.dataset.fg,k:b.dataset.k}); openLearn(); });
+  document.querySelectorAll('[data-au]').forEach(c=>c.onchange=async()=>{ await api('/api/learn/auto',{id:c.dataset.au,on:c.checked}); toast(c.checked?'之後偵測到會直接幫你打勾，並通知你':'之後偵測到會先問你'); });
+  $('#lrClr').onclick=async()=>{ const b=$('#lrClr'); if (b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='確定全部清掉？'; return; } await api('/api/learn/clear'); toast('已清掉'); openLearn(); };
+}
+$('#lrn').onclick=()=>openLearn();
 
 /* ── 新手導覽 ── */
 function askTour(){
@@ -969,6 +1014,7 @@ const TOUR = [
   { sel:'.sec[data-sec="later"] .sec-h', t:'之後才出現', p:'設定「當天才出現」的任務會先放在這裡，點開可以看到哪天出現、也能編輯。' },
   { sel:'.qn', t:'臨時便利貼', p:'突然想到的小事打在這裡按 Enter 就好，例如「等等拿衛生紙」。放超過兩天沒做，會問你要不要變成正式任務。' },
   { sel:'.offrow', t:'下班前', p:'「檢查一下」會把還沒做完的事一張一張拿出來：往右滑＝移到明天，往左滑＝今天不用。「下班了」會先檢查，再關掉清單。關機時也會自動問。' },
+  { sel:'#lrn', t:'🔍 學習模式', p:'清單會觀察你用了哪些檔案（只看視窗標題和檔名，不看內容），學會每件事要開哪個檔。用完那個檔案 2 分鐘，右下角會問你「做完了嗎？」，往右滑就打勾。點這個小標籤可以看它學到什麼、叫它忘掉不準的，也能設定「偵測到就直接打勾」。資料只存在這台電腦。' },
   { sel:'#bAsg', t:'指派任務給別人', p:'新增任務時選「👥 指派給別人」，挑人（可以多選、跨據點），也能設每週五中午這種固定時間。對方清單上會出現，標著 👤 和你的名字。按這個人像可以看每個人做了沒：✓ 完成、⏳ 還沒做、⚠ 過了截止時間。對方打勾你會收到通知，逾時你們兩個都會被通知。' },
   { sel:'.pill.asg', t:'別人指派給你的', p:'標著 👤 的是別人指派給你的，跟自己的任務一樣打勾、一樣會跳提醒。只有指派的人能修改或刪除。' },
   { sel:'#bInbox', t:'手機傳來的', p:'在手機上記的事，會出現在這個小信封，紅色數字是還沒處理的。點開可以加到便利貼、變成任務或刪掉。' },
@@ -1159,6 +1205,7 @@ async function afterReady(){
   if (readyDone) return; readyDone=true;
   await load();
   await showWhatsNew();
+  if (!S.firstRun && !S.learn.asked) await askLearn();
   if (S.firstRun) openWelcome();
   else { const st = await api('/api/startup'); if (st.swipe){ if (S.collapsed) await expand(); openSwipe(st.swipe); } else checkPromote(); }
 }
