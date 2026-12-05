@@ -923,6 +923,26 @@ function askUpdate() {
 }
 function installUpdate() { quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
 
+// ───────── 據點便籤白板（大視窗）─────────
+// 白板視窗不自己登入：要做的雲端動作都轉給主清單（已經登入的那個）去做
+let boardWin = null, BOARD = { notes: [], me: null, sites: [], fresh: [] }, boardPrefill = null;
+const RPC = new Map(); let rpcN = 0;
+function openBoard(prefill) {
+  boardPrefill = prefill || null;
+  if (boardWin && !boardWin.isDestroyed()) { boardWin.show(); boardWin.focus(); if (prefill) boardWin.webContents.send('ev', { kind: 'prefill', note: prefill }); return; }
+  const wa = screen.getPrimaryDisplay().workArea;
+  const W = Math.round(Math.min(1500, wa.width * 0.86)), H = Math.round(Math.min(950, wa.height * 0.9));
+  boardWin = new BrowserWindow({ width: W, height: H, x: wa.x + Math.round((wa.width - W) / 2), y: wa.y + Math.round((wa.height - H) / 2), minWidth: 760, minHeight: 520,
+    title: '據點便籤', icon: ICON, autoHideMenuBar: true, backgroundColor: '#E9E1D2', show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+  boardWin.setMenuBarVisibility(false);
+  boardWin.loadFile(path.join(__dirname, 'board.html'));
+  boardWin.once('ready-to-show', () => boardWin.show());
+  boardWin.on('closed', () => { boardWin = null; });
+  send({ kind: 'boardWant' });
+}
+function boardSend(ev) { if (boardWin && !boardWin.isDestroyed()) boardWin.webContents.send('ev', ev); }
+
 // ───────── API ─────────
 const API = {
   state() {
@@ -1064,6 +1084,20 @@ const API = {
     save(); return { ok: true, text: x.text };
   },
   'asg/sync'(b) { return asgSync(b); },
+  'board/open'(b) { openBoard(b.prefill); return { ok: true }; },
+  'board/notes'(b) { BOARD = { notes: b.notes || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [] }; boardSend({ kind: 'notes', ...BOARD }); return { ok: true }; },
+  'board/init'() { const p = boardPrefill; boardPrefill = null; return { ...BOARD, prefill: p }; },
+  'board/rpc'(b) {
+    if (!win || win.isDestroyed()) return { ok: false, msg: '清單沒有開' };
+    const id = ++rpcN;
+    return new Promise(res => {
+      const t = setTimeout(() => { RPC.delete(id); res({ ok: false, msg: '連不上，請確認清單有登入、網路正常' }); }, 15000);
+      RPC.set(id, v => { clearTimeout(t); res(v); });
+      if (process.env.DL_SHOT) { console.log('RPC', b.fn, JSON.stringify(b.args).slice(0, 160)); RPC.delete(id); clearTimeout(t); return res({ ok: true }); }
+      send({ kind: 'rpc', id, fn: b.fn, args: b.args || [] });
+    });
+  },
+  'rpc/result'(b) { const f = RPC.get(b.id); if (f) { RPC.delete(b.id); f(b.res); } return { ok: true }; },
   'learn/ack'(b) { D.learnAsked = new Date().toISOString(); S().learn = b.on !== false; save(); if (LEARN) LEARN.sync(); return { ok: true }; },
   'learn/view'() {
     const list = allTasks().filter(t => !t.quick && !(t.freq === 'once' && has('done', t.id, onceOcc(t))))
@@ -1194,9 +1228,48 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(3000);
-  updateReady = '4.6.0'; askUpdate(); await wait(2000);
-  if (alarmWin) fs.writeFileSync(path.join(dir, 'u1.png'), (await alarmWin.webContents.capturePage()).toPNG());
-  API['alarm/act']({ key: 'update|4.6.0', act: 'later' }); askUpdate();
-  console.log('AFTER LATER', ALARMS.size, updLater > Date.now());
+  const now = new Date().toISOString(), y = new Date(Date.now() - 864e5).toISOString(), old = new Date(Date.now() - 5 * 864e5).toISOString();
+  const N = (id, o) => ({ id, author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {}, tags: [], cond: '', scope: 'all', ...o });
+  const notesX = 1;
+  const notes = [
+    N('n1', { title: '凍番茄改向優良農產叫貨', cond: '每週三前下單，最少 10 箱，送貨時間早上七點前', cat: '採購', tags: ['凍番茄', '優良農產'], author: 'me', authorName: '黃杰', updatedBy: 'x', updated: now, confirms: { x: { name: '小美', site: '林口', at: now }, y: { name: '阿明', site: '崇光', at: y } } }),
+    N('n2', { title: '冷凍庫門關不緊要報修', cond: '已經通知總務，等廠商回覆', cat: '報修', scope: '林口' }),
+    N('n3', { title: '十二月聖誕活動餐點需求', cond: 'ADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFGADAERFASRFGASDFG', cat: '活動需求', tags: ['聖誕節', '一二月'] }),
+    N('n4', { title: '月底盤點表要給主任簽名', cat: '行政', color: 'b' }),
+    N('n5', { title: '肉包從下週改 70g', cat: '廚房品項', confirms: { me: { name: '黃杰', site: '林口', at: now } } }),
+    N('n6', { title: '新的消毒水放在倉庫左邊第二層', cat: '其他' }),
+    N('n7', { title: '舊的公告', cat: '行政', deleted: true, deletedAt: y, deletedByName: '阿明' }),
+    N('n8', { title: '崇光：午餐改 11:40 開始', cat: '行政', scope: '崇光' }),
+  ];
+  API['board/notes']({ notes, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin' }, sites: ['林口', '崇光', '青山', '成功', '蘆洲', '新埔', '其他'], fresh: ['n1'] });
+  openBoard(); await wait(2500); await boardWin.webContents.executeJavaScript('window.__dbg=0'); boardWin.webContents.on('console-message', (e, l, m) => console.log('BOARD', m));
+  boardWin.setSize(1300, 820); await wait(800);
+  const shot = async n => fs.writeFileSync(path.join(dir, n + '.png'), (await boardWin.webContents.capturePage()).toPNG());
+  await shot('b1');
+  const js = c => boardWin.webContents.executeJavaScript(c);
+  const rect = JSON.parse(await js(`JSON.stringify(document.querySelector('.note[data-id=n4]').getBoundingClientRect())`));
+  const bin = JSON.parse(await js(`JSON.stringify(document.querySelector('#bin').getBoundingClientRect())`));
+  const M = (type, x, y) => boardWin.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 });
+  // 拖一張到中間
+  let x = rect.x + 100, yy = rect.y + 90; M('mouseDown', x, yy);
+  for (let i = 1; i <= 10; i++) { M('mouseMove', x + i * 30, yy + i * 18); await wait(20); }
+  await wait(150); await shot('b2');
+  M('mouseUp', x + 300, yy + 180); await wait(500); await shot('b3');
+  const r1 = JSON.parse(await js(`JSON.stringify(document.querySelector('.note[data-id=n1]').getBoundingClientRect())`));
+  const tb = JSON.parse(await js(`JSON.stringify(document.querySelectorAll('.tab')[1].getBoundingClientRect())`));
+  x = r1.x + 100; yy = r1.y + 90; M('mouseDown', x, yy);
+  for (let i = 1; i <= 10; i++) { M('mouseMove', x + (tb.x + 30 - x) * i / 10, yy + (tb.y + 15 - yy) * i / 10); await wait(20); }
+  await wait(200); await shot('b3c'); M('mouseUp', tb.x + 30, tb.y + 15); await wait(400);
+  // 拖到垃圾桶
+  const r6 = JSON.parse(await js(`JSON.stringify(document.querySelector('.note[data-id=n6]').getBoundingClientRect())`));
+  x = r6.x + 100; yy = r6.y + 90; M('mouseDown', x, yy);
+  const tx = bin.x + bin.width / 2, ty = bin.y + bin.height / 2;
+  for (let i = 1; i <= 12; i++) { M('mouseMove', x + (tx - x) * i / 12, yy + (ty - yy) * i / 12); await wait(20); }
+  await wait(150); console.log('DBG', await js(`JSON.stringify({open:document.querySelector('#bin').className, drag:__board.ui.drag, press:!!__board.ui.press})`)); await shot('b4');
+  M('mouseUp', tx, ty); await wait(330); await shot('b5'); await wait(900);
+  await js(`document.querySelector('#bin').click(); 1`); await wait(600); await shot('b6');
+  await js(`document.querySelector('#drawer').classList.remove('on'); __board.openNote(__board.B().notes[2]); 1`); await wait(500); await shot('b7');
+  await js(`__board.openEditor({scope:'all'}); 1`); await wait(500); await shot('b8');
+  console.log('RPC calls seen');
   quitting = true; app.exit(0);
 }

@@ -216,15 +216,23 @@ const Cloud = {
   watchNotes(cb, onErr) {
     if (unsubNotes) { unsubNotes(); unsubNotes = null; }
     if (!me) return;
-    unsubNotes = onSnapshot(collection(db, 'notes'), s => {
-      cb(s.docs.map(d => { const x = d.data(); delete x.createdAt; delete x.updatedAt; return { id: d.id, ...x }; }));
-    }, e => onErr && onErr(errText(e)));
+    const plain = d => { const x = d.data(); delete x.createdAt; delete x.updatedAt; return { id: d.id, ...x }; };
+    const err = e => onErr && onErr(errText(e));
+    if (me.role === 'admin') { unsubNotes = onSnapshot(collection(db, 'notes'), s => cb(s.docs.map(plain)), err); return; }
+    // 一般成員：只拿「公司」和自己據點的（資料庫規則也只允許這兩種）
+    const col = collection(db, 'notes'), parts = { a: null, b: null };
+    const fire = () => { if (parts.a && parts.b) cb([...parts.a, ...parts.b]); };
+    const u1 = onSnapshot(query(col, where('scope', '==', 'all')), s => { parts.a = s.docs.map(plain); fire(); }, err);
+    const u2 = onSnapshot(query(col, where('scope', '==', me.site || '林口')), s => { parts.b = s.docs.map(plain); fire(); }, err);
+    unsubNotes = () => { u1(); u2(); };
   },
   /** 新增或修改；修改時把舊版本存進 hist（最多 20 筆） */
   async saveNote(n, id) {
     if (!me) throw new Error('請先登入');
     const now = new Date().toISOString();
-    const body = { title: n.title || '', cond: n.cond || '', cat: n.cat || '其他', tags: n.tags || [], scope: n.scope || 'all' };
+    const body = { title: n.title || '', cond: n.cond || '', cat: n.cat || '其他', tags: n.tags || [], scope: n.scope || 'all', color: n.color || '' };
+    if (n.copyFrom) body.copyFrom = n.copyFrom;
+    if (!id && n.x != null) Object.assign(body, { x: n.x, y: n.y, rot: n.rot || 0, z: Date.now() });
     if (!id) {
       const r = await addDoc(collection(db, 'notes'), { ...body, author: me.uid, authorName: me.name || '', authorSite: me.site || '',
         created: now, updated: now, updatedBy: me.uid, updatedByName: me.name || '', confirms: {}, deleted: false, hist: [], createdAt: serverTimestamp() });
@@ -234,7 +242,7 @@ const Cloud = {
     await runTransaction(db, async tx => {
       const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這張便籤已經不在了');
       const o = cur.data();
-      const old = { at: o.updated, by: o.updatedByName || '', title: o.title, cond: o.cond, cat: o.cat, tags: o.tags || [], scope: o.scope };
+      const old = { at: o.updated, by: o.updatedByName || '', title: o.title, cond: o.cond, cat: o.cat, tags: o.tags || [], scope: o.scope, color: o.color || '' };
       tx.update(ref, { ...body, updated: now, updatedBy: me.uid, updatedByName: me.name || '', hist: [old, ...(o.hist || [])].slice(0, 20), updatedAt: serverTimestamp() });
     });
     return id;
@@ -243,10 +251,12 @@ const Cloud = {
     if (!me) return;
     await updateDoc(doc(db, 'notes', id), new FieldPath('confirms', me.uid), on ? { name: me.name || '', site: me.site || '', at: new Date().toISOString() } : deleteField());
   },
-  async trashNote(id, on) {
+  async trashNote(id, on, pos) {
     if (!me) return;
-    await updateDoc(doc(db, 'notes', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() });
+    await updateDoc(doc(db, 'notes', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField(), ...(pos || {}), z: Date.now() });
   },
+  /** 只移動位置（不算修改，不留紀錄） */
+  async moveNote(id, x, y, rot) { await updateDoc(doc(db, 'notes', id), { x: Math.round(x), y: Math.round(y), rot: rot || 0, z: Date.now() }); },
   async purgeNote(id) { await deleteDoc(doc(db, 'notes', id)); },
   nameToEmail,
 };

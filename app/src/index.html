@@ -500,7 +500,7 @@ $('#list').addEventListener('click', async e => {
   if (a==='open'){ if (it.askDate) return pickDateThenOpen(it); openTask(id); }
   if (a==='openDate') pickDateThenOpen(it);
   if (a==='edit') openEditor(S.tasks.find(x=>x.id===id));
-  if (a==='share') openNoteEditor({ title: it.name });
+  if (a==='share') openBoard({ title: it.name });
   if (a==='snooze') openSnooze(it);
 });
 function findItem(id, occ){ for(const s of S.view.sections) for(const i of s.items) if(i.id===id && i.occ===occ) return i; return {id, name:''}; }
@@ -1002,7 +1002,27 @@ function startNotesWatch(){
     for (const n of list) if (n.deleted && n.deletedAt && new Date(n.deletedAt).getTime() < cut) Cloud.purgeNote(n.id).catch(()=>{});
     noteDot();
     if ($('#ntList')) drawNotes();
+    pushBoard();
   }, err => console.warn('便籤：', err));
+}
+function pushBoard(){
+  const m = window.Cloud && Cloud.current(); if (!m) return;
+  api('/api/board/notes', { notes: NT.list, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'' }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
+}
+function openBoard(prefill){
+  NT.fresh = new Set(NT.list.filter(noteChanged).map(n=>n.id));
+  for (const n of NT.list) if (NT.fresh.has(n.id)) NT.seen[n.id] = n.updated;
+  try{ localStorage.setItem('noteSeen', JSON.stringify(NT.seen)); }catch(e){}
+  noteDot(); pushBoard();
+  api('/api/board/open', { prefill: prefill||null });
+}
+// 白板視窗要做的雲端動作，由這裡（已登入）代為執行
+const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote'];
+async function doRpc(e){
+  let res;
+  try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }
+  catch(err){ res = { ok:false, msg: err.message||String(err) }; }
+  api('/api/rpc/result', { id:e.id, res });
 }
 function openNotes(){
   NT.fresh = new Set(NT.list.filter(noteChanged).map(n=>n.id));
@@ -1111,7 +1131,7 @@ function openTrash(){
   $('#ntB').onclick = () => openNotes();
   document.querySelectorAll('[data-nr]').forEach(b=>b.onclick=async()=>{ try{ await Cloud.trashNote(b.dataset.nr,false); toast('救回來了'); openTrash(); }catch(e){ toast('失敗：'+e.message,true); } });
 }
-$('#bNote').onclick = openNotes;
+$('#bNote').onclick = () => openBoard();
 
 /* ── 學習模式 ── */
 function askLearn(){
@@ -1169,7 +1189,7 @@ const TOUR = [
   { sel:'.sec[data-sec="later"] .sec-h', t:'之後才出現', p:'設定「當天才出現」的任務會先放在這裡，點開可以看到哪天出現、也能編輯。' },
   { sel:'.qn', t:'臨時便利貼', p:'突然想到的小事打在這裡按 Enter 就好，例如「等等拿衛生紙」。放超過兩天沒做，會問你要不要變成正式任務。' },
   { sel:'.offrow', t:'下班前', p:'「檢查一下」會把還沒做完的事一張一張拿出來：往右滑＝移到明天，往左滑＝今天不用。「下班了」會先檢查，再關掉清單。關機時也會自動問。' },
-  { sel:'#bNote', t:'📌 據點便籤', p:'大家共用的備忘板：叫貨規定、找誰修東西、品項改了什麼都寫在這裡。可以分類、加 #標籤、搜尋，也能設定只有哪個據點適用。看過、確認還有效就按「我也確認過」，會蓋上你的據點章和日期。誰都能改，改過會留紀錄，原本寫的人會看到紅點；刪掉的會在垃圾桶放 30 天。臨時便利貼點開也能「📌 分享成便籤」。' },
+  { sel:'#bNote', t:'📌 據點便籤白板', p:'點這裡會打開一個大白板，上面是大家的便條紙。「🏢 公司」大家都看得到，「📍 據點」只有自己據點的人看得到。便條可以直接拖來拖去，拖到上面別的分頁會複製一份過去，拖到右下角垃圾桶就揉掉丟掉（30 天內可以拖回來）。點一下便條看全文、蓋「我也確認過」、編輯。臨時便利貼點開也能「📌 分享成便籤」。' },
   { sel:'#lrn', t:'🔍 學習模式', p:'清單會觀察你用了哪些檔案（只看視窗標題和檔名，不看內容），學會每件事要開哪個檔。用完那個檔案 2 分鐘，右下角會問你「做完了嗎？」，往右滑就打勾。點這個小標籤可以看它學到什麼、叫它忘掉不準的，也能設定「偵測到就直接打勾」。資料只存在這台電腦。' },
   { sel:'#bAsg', t:'指派任務給別人', p:'新增任務時選「👥 指派給別人」，挑人（可以多選、跨據點），也能設每週五中午這種固定時間。對方清單上會出現，標著 👤 和你的名字。按這個人像可以看每個人做了沒：✓ 完成、⏳ 還沒做、⚠ 過了截止時間。對方打勾你會收到通知，逾時你們兩個都會被通知。' },
   { sel:'.pill.asg', t:'別人指派給你的', p:'標著 👤 的是別人指派給你的，跟自己的任務一樣打勾、一樣會跳提醒。只有指派的人能修改或刪除。' },
@@ -1484,6 +1504,8 @@ async function drawMembers(){
 
 window.dl.onEvent(async e => {
   if (e.kind==='syncNeeded') pushNow();
+  if (e.kind==='boardWant') pushBoard();
+  if (e.kind==='rpc') doRpc(e);
   if (e.kind==='asgStatus' && window.Cloud && Cloud.current()) Cloud.setAsgStatus(e.id, e.occ, e.s).catch(err=>console.warn(err));
   if (e.kind==='updating'){ if (document.body.classList.contains('collapsed')) await expand();
     modal(`<div class="ct">⬇ 正在更新到 v${esc(e.version)}</div><div class="cs">下載好會自動重新打開，大約一分鐘，不用做任何事</div>
