@@ -59,6 +59,8 @@ async function bootstrapDone() {
   try { return (await getDoc(doc(db, 'meta', 'bootstrap'))).exists(); } catch (e) { return true; }
 }
 
+import QRCode from 'qrcode';
+window.QR = text => QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#1A1608', light: '#FFFFFF' } });
 const Cloud = {
   SITE, SITES,
   site() { return (me && me.site) || SITE; },

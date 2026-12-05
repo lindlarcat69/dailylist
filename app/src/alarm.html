@@ -10,25 +10,25 @@
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none}
 body{font-family:"Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;color:var(--ink);font-size:15px}
 button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;background:none;color:inherit}
-.wrap{position:fixed;inset:10px 10px 14px;display:flex;flex-direction:column}
-.drag{height:14px;-webkit-app-region:drag}
+.wrap{position:fixed;inset:8px 10px 12px;display:flex;flex-direction:column}
+.drag{height:0}
 .stack{position:relative;flex:1}
-.back{position:absolute;left:14px;right:14px;top:10px;bottom:-6px;border-radius:20px;background:rgba(255,252,244,.75);box-shadow:0 2px 8px rgba(40,25,0,.2)}
+.back{position:absolute;left:14px;right:14px;top:-6px;bottom:10px;border-radius:20px;background:rgba(255,252,244,.75);box-shadow:0 2px 8px rgba(40,25,0,.2)}
 .card{position:absolute;inset:0;border-radius:20px;background:#FFFCF4;box-shadow:0 6px 22px rgba(40,25,0,.32),0 0 0 .5px rgba(60,40,0,.25);
-  padding:16px 18px 14px;display:flex;flex-direction:column;gap:6px;touch-action:none;cursor:grab;overflow:hidden;
+  padding:12px 14px 12px;display:flex;flex-direction:column;gap:4px;touch-action:none;cursor:grab;overflow:hidden;
   animation:drop .45s var(--ease)}
-@keyframes drop{from{transform:translateY(-30px);opacity:0}to{transform:none;opacity:1}}
+@keyframes drop{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
 .card.final{background:#FFF4DE;box-shadow:0 6px 22px rgba(120,60,0,.35),0 0 0 2px #E9B272}
 .card.overdue{background:#FDE7E1;box-shadow:0 6px 22px rgba(120,30,10,.35),0 0 0 2px #D9826A}
 .top{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--ink3)}
 .top b{font-weight:500;color:var(--accent)}
 .final .top b{color:#8A4B0F} .overdue .top b{color:#8A2F17}
 .top .cnt{margin-left:auto;background:rgba(60,45,0,.08);border-radius:9px;padding:1px 8px}
-.n{font-size:1.35rem;font-weight:500;line-height:1.35}
-.sub{font-size:.9rem;color:var(--ink2)}
-.hint{font-size:.78rem;color:var(--ink3);margin-top:auto}
+.n{font-size:1.12rem;font-weight:500;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{font-size:.85rem;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{font-size:.74rem;color:var(--ink3);margin-top:auto}
 .btns{display:flex;gap:8px}
-.btns button{flex:1;height:40px;border-radius:12px;font-size:.9rem}
+.btns button{flex:1;height:34px;border-radius:10px;font-size:.87rem}
 .l{background:rgba(60,45,0,.08);color:var(--ink2)}
 .r{background:var(--accent);color:#fff}
 .overdue .r{background:#8A2F17}
@@ -55,10 +55,9 @@ function draw(){
   $('#stack').innerHTML = `${list.length>1?'<div class="back"></div>':''}
     <div class="card ${c.phase}" id="card">
       <span class="stamp sr" id="sr">${L.sr}</span><span class="stamp sl" id="sl">${L.sl}</span>
-      <div class="top"><b>${L.tag}</b>${list.length>1?`<span class="cnt">還有 ${list.length-1} 個</span>`:''}</div>
+      <div class="top"><b>${L.tag}</b>${list.length>1?`<span class="cnt">還有 ${list.length-1} 個</span>`:''}<button class="open" id="open" style="margin-left:${list.length>1?'6px':'auto'}">打開清單</button></div>
       <div class="n">${esc(c.name)}</div>
       ${c.note?`<div class="sub">${esc(c.note)}</div>`:''}
-      <button class="open" id="open">打開清單</button>
       <div class="hint">${L.hint}</div>
       <div class="btns"><button class="l" id="bl">← ${L.l}</button><button class="r" id="br">${L.r} →</button></div>
     </div>`;

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#F3CF7E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="工作清單">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>每日工作清單</title>
+<style>
+:root{--ink:#1A1608;--ink2:#3E3720;--ink3:#6B6244;--accent:#1F6F5C;--soft:#E6F1EC;--line:rgba(60,45,0,.1)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;background:linear-gradient(170deg,#F7DA94,#F1C46C 60%,#EDB65A) fixed}
+body{font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;color:var(--ink);font-size:16px;
+  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+button,input,textarea{font-family:inherit;font-size:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none}
+#app{max-width:560px;margin:0 auto;padding:14px 14px 40px}
+header{display:flex;align-items:center;gap:10px;padding:6px 4px 12px}
+header>div{flex:1}
+.date{font-size:.85rem;color:var(--ink2)} .hello{font-size:1.25rem;font-weight:600}
+h2{font-size:.95rem;font-weight:600;margin:18px 6px 8px;color:var(--ink2)}
+.add{display:flex;gap:8px;background:rgba(255,253,246,.92);border-radius:18px;padding:10px;box-shadow:0 4px 14px rgba(60,40,0,.12)}
+.add textarea{flex:1;border:none;outline:none;background:transparent;resize:none;font-size:1rem;line-height:1.5}
+.pri{background:var(--accent);color:#fff;border-radius:14px;padding:0 18px;height:44px;font-weight:600}
+.pri:disabled{opacity:.6}
+.big{width:100%;height:50px;margin-top:8px}
+.ghost{width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.55);font-size:1.2rem}
+.ghost.sm{width:auto;height:32px;padding:0 12px;font-size:.85rem}
+.row{display:flex;align-items:center;gap:12px;background:rgba(255,253,246,.88);border-radius:16px;padding:12px 14px;margin-bottom:8px}
+.row .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row .nm{font-size:1rem}
+.row small{font-size:.8rem;color:var(--ink3)} small.late{color:#8A2F17}
+.row.done .nm{text-decoration:line-through;color:var(--ink3)}
+.row.inbox{background:rgba(230,241,236,.92)}
+.chk{flex:none;width:30px;height:30px;border-radius:50%;border:2px solid #B9AE86;position:relative}
+.chk.on{background:var(--accent);border-color:var(--accent)}
+.chk.on::after{content:'';position:absolute;left:9px;top:4px;width:7px;height:13px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.muted{color:var(--ink3)} .pad{padding:0 8px;font-size:.9rem} .foot{margin-top:24px;text-align:center}
+.err{color:#8A2F17;font-size:.9rem;min-height:1.2em;text-align:center}
+.login{background:rgba(255,253,246,.94);border-radius:24px;padding:26px 20px;margin-top:8vh;display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 30px rgba(60,40,0,.18)}
+.login .logo{width:72px;height:72px;margin:0 auto}
+.login h1{margin:0;text-align:center;font-size:1.4rem}
+.login p{margin:0;text-align:center}
+.login label{display:flex;flex-direction:column;gap:6px;font-size:.9rem;color:var(--ink2)}
+.login input:not([type=checkbox]){height:48px;border-radius:14px;border:1px solid rgba(60,45,0,.18);padding:0 14px;font-size:1.05rem;background:#fff}
+.cb{flex-direction:row!important;align-items:center;justify-content:center}
+.cb input{width:20px;height:20px;accent-color:var(--accent)}
+#sheet{position:fixed;inset:0;background:rgba(40,30,0,.3);display:none;align-items:flex-end;justify-content:center;z-index:5}
+#sheet.on{display:flex}
+.sheet-in{background:#FFFCF4;width:100%;max-width:560px;border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px;max-height:85vh;overflow:auto}
+.item{height:50px;border-radius:14px;background:rgba(60,45,0,.06);font-size:1rem;text-align:left;padding:0 16px}
+.help h3{margin:10px 0 2px;font-size:1.05rem} .help ol{margin:4px 0;padding-left:22px;line-height:1.8} .help code{font-size:.8rem;word-break:break-all;background:#fff;padding:2px 6px;border-radius:6px}
+.ic{display:inline-block;border:1px solid #999;border-radius:5px;padding:0 4px;font-size:.8rem}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,30px);opacity:0;background:rgba(26,22,8,.9);color:#fff;
+  padding:10px 16px;border-radius:14px;font-size:.92rem;transition:all .3s;pointer-events:none;max-width:90%;z-index:9}
+#toast.on{transform:translate(-50%,0);opacity:1} #toast.bad{background:rgba(138,47,23,.95)}
+</style>
+</head>
+<body>
+<div id="app"><p class="muted pad">讀取中…</p></div>
+<div id="sheet"></div>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

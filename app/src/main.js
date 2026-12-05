@@ -546,8 +546,12 @@ function showAlarm(card) {
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
-  const wa = screen.getPrimaryDisplay().workArea, W = 400, H = 250;
-  alarmWin = new BrowserWindow({ width: W, height: H, x: wa.x + Math.round((wa.width - W) / 2), y: wa.y + 8,
+  // 右下角的小卡片；清單攤開在右邊時，放在清單的左邊，不會蓋住清單
+  const wa = screen.getPrimaryDisplay().workArea;
+  const W = Math.round(Math.min(480, Math.max(360, wa.width / 4))), H = 200;
+  let right = wa.x + wa.width - 8;
+  if (win && !collapsed && win.isVisible()) { const b = win.getBounds(); if (b.x + b.width > wa.x + wa.width - 40) right = b.x + SHADOW - 4; }
+  alarmWin = new BrowserWindow({ width: W, height: H, x: right - W, y: wa.y + wa.height - H - 8,
     frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false, maximizable: false, minimizable: false,
     fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, title: '提醒', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false } });
@@ -684,11 +688,12 @@ async function checkClip() {
 }
 
 // ───────── 雲端同步（資料在主程式，Firebase 連線在畫面那邊） ─────────
-const SYNC_KEYS = ['tasks', 'done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted', 'overdue'];
+const SYNC_KEYS = ['tasks', 'done', 'skipped', 'moved', 'doneAt', 'snooze', 'reminded', 'promoteAsked', 'deleted', 'overdue', 'inbox'];
 let applying = false, syncTimer = null;
+const emptyOf = k => (k === 'tasks' || k === 'inbox') ? [] : {};
 function syncPayload() {
   const o = {};
-  for (const k of SYNC_KEYS) o[k] = D[k] || (k === 'tasks' ? [] : {});
+  for (const k of SYNC_KEYS) o[k] = D[k] || emptyOf(k);
   return JSON.parse(JSON.stringify(o));
 }
 const hashOf = o => crypto.createHash('sha1').update(JSON.stringify(o)).digest('hex');
@@ -702,7 +707,7 @@ function markDirty() {
 }
 function clearUserData() {
   try { if (fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, path.join(DATA_DIR, 'backup', `before-switch-${Date.now()}.json`)); } catch (e) {}
-  D.tasks = []; for (const k of SYNC_KEYS) if (k !== 'tasks') D[k] = {};
+  for (const k of SYNC_KEYS) D[k] = emptyOf(k);
 }
 // 兩邊都有改：合併（任務看修改時間，刪除看刪除紀錄，打勾紀錄合在一起）
 function mergeRemote(r) {
@@ -719,6 +724,8 @@ function mergeRemote(r) {
     D[k] = out;
   }
   for (const k of ['doneAt', 'reminded', 'promoteAsked', 'snooze']) D[k] = { ...(r[k] || {}), ...(D[k] || {}) };
+  const ib = new Map(); for (const x of [...(r.inbox || []), ...(D.inbox || [])]) if (!del[x.id]) ib.set(x.id, x);
+  D.inbox = [...ib.values()];
 }
 function applyRemote(r, mode, dedupe) {
   applying = true;
@@ -733,11 +740,11 @@ function applyRemote(r, mode, dedupe) {
         D.tasks = out;
       }
     }
-    else for (const k of SYNC_KEYS) D[k] = r[k] != null ? r[k] : (k === 'tasks' ? [] : {});
+    else for (const k of SYNC_KEYS) D[k] = r[k] != null ? r[k] : emptyOf(k);
     D.cloud.rev = r.rev || 0;
     if (D.tasks.length) D.firstRun = false;
     const h = hashOf(syncPayload());
-    const remoteHash = hashOf((() => { const o = {}; for (const k of SYNC_KEYS) o[k] = r[k] != null ? r[k] : (k === 'tasks' ? [] : {}); return o; })());
+    const remoteHash = hashOf((() => { const o = {}; for (const k of SYNC_KEYS) o[k] = r[k] != null ? r[k] : emptyOf(k); return o; })());
     D.cloud.hash = h;
     D.cloud.dirty = mode === 'merge' && h !== remoteHash;
     save();
@@ -778,7 +785,7 @@ const API = {
     return { settings: S(), view: buildView(), tasks: D.tasks, firstRun: D.firstRun, bgs, bgBase: BG_DIR, version: VERSION, desktop: DESKTOP(), native: true, collapsed,
       cloud: { uid: D.cloud.uid || '', name: D.cloud.name || '', role: D.cloud.role || '', localOnly: !!D.cloud.localOnly, device: D.cloud.device, dirty: !!D.cloud.dirty,
         remember: D.cloud.remember !== false, lastName: S().lastLoginName || '' },
-      updateReady, seenVersion: S().seenVersion || '',
+      updateReady, seenVersion: S().seenVersion || '', inbox: D.inbox || [],
       aiOn: !!k, aiMask: k ? k.slice(0, 4) + '••••••' + k.slice(-4) : '' };
   },
   startup() {
@@ -894,6 +901,16 @@ const API = {
   'ai/openPage'() { shell.openExternal(AISTUDIO_URL); return { ok: true }; },
   'ai/guideClose'() { if (guideWin) guideWin.close(); return { ok: true }; },
   seen(b) { S().seenVersion = b.v || VERSION; applying = true; try { save(); } finally { applying = false; } return { ok: true }; },
+  'inbox/take'(b) {   // 收件匣：手機傳來的一則 → 變成便利貼 / 刪掉
+    const x = (D.inbox || []).find(i => i.id === b.id); if (!x) return { ok: false };
+    D.inbox = D.inbox.filter(i => i.id !== b.id); D.deleted[b.id] = Date.now();
+    if (b.as === 'quick') {
+      const r = AI.ruleParse(x.text, today());
+      const t = mkTask(x.text, 'once', { date: d2s(today()), quick: true, days: [], remind: r.remind || '', note: x.atLabel || '' });
+      t.mtime = Date.now(); D.tasks.push(t);
+    }
+    save(); return { ok: true, text: x.text };
+  },
   'alarm/list'() { return { list: [...ALARMS.values()] }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
@@ -1003,18 +1020,10 @@ async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async (n, w = win) => { const img = await w.webContents.capturePage(); fs.writeFileSync(path.join(dir, n + '.png'), img.toPNG()); };
   await wait(4000);
-  const n = new Date(), m = n.getHours() * 60 + n.getMinutes();
-  const days = [0, 1, 2, 3, 4, 5, 6];
-  D.tasks.push(mkTask('交本週成本統計給經理', 'daily', { days, remind: min2hm(Math.max(0, m - 1)), note: '週五中午前' }));
-  D.tasks.push(mkTask('SGS 收樣', 'daily', { days, due: min2hm(m + 3) }));
-  D.tasks.push(mkTask('回覆營養師', 'daily', { days, due: min2hm(Math.max(0, m - 2)) }));
-  save(); tick(); await wait(2500);
-  if (alarmWin) await shot('al1', alarmWin);
-  await alarmWin.webContents.executeJavaScript(`document.querySelector('#bl').click(); 1`); await wait(1200);
-  if (alarmWin) await shot('al2', alarmWin);
-  await alarmWin.webContents.executeJavaScript(`document.querySelector('#br').click(); 1`); await wait(1200);
-  if (alarmWin) await shot('al3', alarmWin);
-  await win.webContents.executeJavaScript(`load(); 1`); await wait(800); await shot('al4');
-  console.log('ALARMS', ALARMS.size, JSON.stringify(D.alarm));
+  D.inbox = [{ id: 'i1', text: '下週肉包改 70g', atLabel: '12/5 12:30 從手機' }, { id: 'i2', text: '三點打給大北園問蛋', atLabel: '12/5 12:41 從手機' }];
+  save(); send({ kind: 'refresh' }); await wait(800); await shot('p1');
+  await win.webContents.executeJavaScript(`openInbox(); 1`); await wait(600); await shot('p2');
+  await win.webContents.executeJavaScript(`document.querySelector('[data-as=quick]').click(); 1`); await wait(900); await shot('p3');
+  await win.webContents.executeJavaScript(`closeSheet(); openPhone(); 1`); await wait(900); await shot('p4');
   quitting = true; app.exit(0);
 }

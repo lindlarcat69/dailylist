@@ -1,14 +1,15 @@
 {
   "name": "dailylist-app",
   "productName": "每日工作清單",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "每日工作清單",
   "author": "DailyList",
   "main": "src/main.js",
   "scripts": {
     "build:cloud": "esbuild scripts/cloud-entry.js --bundle --format=iife --target=chrome120 --minify --outfile=src/cloud.js",
     "start": "npm run build:cloud && electron .",
-    "dist": "npm run build:cloud && node scripts/notes.js && electron-builder --win --x64 --publish always"
+    "dist": "npm run build:cloud && node scripts/notes.js && electron-builder --win --x64 --publish always",
+    "build:web": "NODE_PATH=./node_modules esbuild ../web/src/main.js --bundle --format=iife --target=safari15,chrome100 --minify --outfile=../web/app.js"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
@@ -17,7 +18,8 @@
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "firebase": "^13.4.0"
+    "firebase": "^13.4.0",
+    "qrcode": "^1.5.4"
   },
   "build": {
     "appId": "tw.dailylist.app",
