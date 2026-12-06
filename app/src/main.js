@@ -955,6 +955,13 @@ function prefsCheck() {
   if (sig === D.prefsSig) return;
   clearTimeout(prefsT); prefsT = setTimeout(() => send({ kind: 'prefsDirty' }), 3000);
 }
+// 套用完雲端的之後：合併的話要把這台多出來的背景傳上去
+function prefsSettled(noSave) {
+  D.prefsReady = true; D.prefsReset = false;
+  D.prefsSig = D.prefsMerge ? '' : prefsSigOf(prefsPayload());
+  D.prefsMerge = false;
+  if (!noSave) save();
+}
 function resetPrefs(oldUid) {
   prefsApplying = true;
   try {
@@ -962,7 +969,7 @@ function resetPrefs(oldUid) {
     for (const k of PREF_KEYS) S()[k] = DEFAULT_SETTINGS[k];
     const keep = path.join(DATA_DIR, 'backup', '背景-' + String(oldUid).slice(0, 8));
     try { fs.mkdirSync(keep, { recursive: true }); for (const f of fs.readdirSync(BG_DIR)) fs.renameSync(path.join(BG_DIR, f), path.join(keep, f)); } catch (e) {}
-    D.bgMap = {}; D.prefsSig = ''; D.prefsReady = false;
+    D.bgMap = {}; D.prefsSig = ''; D.prefsReady = false; D.prefsReset = true;
   } finally { prefsApplying = false; }
 }
 // 雲端的設定套用到這台
@@ -972,15 +979,18 @@ function prefsApply(p) {
     for (const k of PREF_KEYS) if (p.s && k in p.s) S()[k] = p.s[k];
     if (typeof p.k === 'string' && p.k !== getKey()) setKey(p.k);
     const want = new Set((p.bgs || []).map(b => b.h)), have = bgList();
-    // 雲端沒有的背景：移到備份（不直接刪）
+    // 這台電腦第一次接上這個帳號（不是換人）：背景合併，兩邊的都留著，之後一起上傳
+    const merge = !D.prefsReady && !D.prefsReset;
+    D.prefsMerge = merge;
+    // 不是合併時，雲端沒有的背景：移到備份（不直接刪）
     const keep = path.join(DATA_DIR, 'backup', '背景-移除');
-    for (const b of have) if (!want.has(b.h)) { try { fs.mkdirSync(keep, { recursive: true }); fs.renameSync(path.join(BG_DIR, b.n), path.join(keep, b.n)); } catch (e) {} }
+    if (!merge) for (const b of have) if (!want.has(b.h)) { try { fs.mkdirSync(keep, { recursive: true }); fs.renameSync(path.join(BG_DIR, b.n), path.join(keep, b.n)); } catch (e) {} }
     const haveH = new Set(have.map(b => b.h));
     const need = (p.bgs || []).filter(b => !haveH.has(b.h));
     if (win && !collapsed) win.setBounds(expandedBounds());
     if (win) win.setAlwaysOnTop(!!S().onTop, 'floating');
     save();
-    if (!need.length) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; save(); }
+    if (!need.length) prefsSettled();
     send({ kind: 'refresh' });
     return { ok: true, need };
   } finally { prefsApplying = false; }
@@ -1150,7 +1160,7 @@ const API = {
   notify(b) { notify(b.title || '', b.body || ''); return { ok: true }; },
   // 個人設定同步
   'prefs/payload'() { return prefsPayload(); },
-  'prefs/pushed'(b) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; prefsApplying = true; try { save(); } finally { prefsApplying = false; } return { ok: true }; },
+  'prefs/pushed'(b) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; D.prefsReset = false; D.prefsMerge = false; prefsApplying = true; try { save(); } finally { prefsApplying = false; } return { ok: true }; },
   'prefs/apply'(b) { return prefsApply(b.p || {}); },
   'prefs/bgFile'(b) { const f = bgList().find(x => x.h === b.h); if (!f) return { ok: false };
     const ext = path.extname(f.n).slice(1).toLowerCase().replace('jpg', 'jpeg');
@@ -1160,7 +1170,7 @@ const API = {
     const f = path.join(BG_DIR, n);
     fs.writeFileSync(f, Buffer.from(String(b.d).replace(/^data:[^,]+,/, ''), 'base64'));
     const st = fs.statSync(f); D.bgMap = D.bgMap || {}; D.bgMap[n] = { h: b.h, size: st.size, mtime: Math.round(st.mtimeMs) };
-    if (b.last) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; }
+    if (b.last) prefsSettled(true);
     prefsApplying = true; try { save(); } finally { prefsApplying = false; }
     send({ kind: 'refresh' }); return { ok: true };
   },
@@ -1312,25 +1322,22 @@ async function runShots(dir) {
   await wait(2500);
   const log = (...a) => console.log('T', ...a);
   let dirty = 0; const realSend = send; send = ev => { if (ev.kind === 'prefsDirty') dirty++; realSend(ev); };
-  // 家裡：黃杰，貓背景、金鑰、透明度 .5
-  API['cloud/bind']({ uid: 'huang', name: '黃杰', role: 'admin' });
   const png = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==').toPNG();
-  fs.writeFileSync(path.join(BG_DIR, '貓.png'), png);
-  setKey('AIzaFAKEKEY_for_test_only_000000000000'); S().opacity = .5;
-  const p1 = prefsPayload(); log('payload', JSON.stringify({ s: p1.s.opacity, k: !!p1.k, bgs: p1.bgs }));
-  API['prefs/pushed']({}); dirty = 0;
-  save(); await wait(3500); log('dirty after no change', dirty);
-  S().opacity = .6; save(); await wait(3500); log('dirty after change', dirty);
+  // 學校電腦：本來就是黃杰在用，有狗（舊版沒有 prefsOwner）
+  fs.writeFileSync(path.join(BG_DIR, '狗.png'), Buffer.concat([png, Buffer.from('dog')]));
+  API['cloud/bind']({ uid: 'huang', name: '黃杰', role: 'admin' });
+  const r = API['prefs/apply']({ p: { s: { opacity: .5 }, k: 'AIzaHUANGKEY_xxxxxxxxxxxxxxxxxxxxxxxxxxxx', bgs: [{ h: 'cat1', n: '貓.png' }] } });
+  API['prefs/bgSave']({ h: 'cat1', n: '貓.png', d: 'data:image/jpeg;base64,' + png.toString('base64'), last: true });
+  log('school bgs', JSON.stringify(bgList().map(b => b.n)));
+  dirty = 0; prefsCheck(); await wait(3500); log('push after merge (should be 1)', dirty);
   API['prefs/pushed']({});
-  // 換別人登入：設定要清掉
-  API['cloud/bind']({ uid: 'mei', name: '小美', role: 'member' });
-  log('after switch', JSON.stringify({ key: getKey(), op: S().opacity, bgs: bgList(), owner: D.prefsOwner }));
-  // 小美雲端有自己的設定：一張狗
-  const r = API['prefs/apply']({ p: { s: { opacity: .9, width: 400 }, k: 'AIzaMEIKEY_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', bgs: [{ h: 'dog1', n: '狗.png' }] } });
-  log('apply', JSON.stringify(r), getKey().slice(0, 8), S().opacity, S().width);
-  API['prefs/bgSave']({ h: 'dog1', n: '狗.png', d: 'data:image/jpeg;base64,' + png.toString('base64'), last: true });
-  log('bgs', JSON.stringify(bgList()));
-  dirty = 0; save(); await wait(3500); log('dirty after download (should be 0)', dirty);
-  log('backup', fs.readdirSync(path.join(DATA_DIR, 'backup')).filter(f => f.startsWith('背景')).join(','));
+  // 之後家裡刪掉狗 → 學校跟著刪（不是第一次，不合併）
+  API['prefs/apply']({ p: { s: { opacity: .5 }, k: 'AIzaHUANGKEY_xxxxxxxxxxxxxxxxxxxxxxxxxxxx', bgs: [{ h: 'cat1', n: '貓.png' }] } });
+  log('after home removed dog', JSON.stringify(bgList().map(b => b.n)));
+  // 換別人登入 → 不合併
+  API['cloud/bind']({ uid: 'mei', name: '小美' });
+  fs.writeFileSync(path.join(BG_DIR, '殘留.png'), png);
+  API['prefs/apply']({ p: { s: {}, k: '', bgs: [] } });
+  log('mei bgs (should be empty)', JSON.stringify(bgList().map(b => b.n)));
   quitting = true; app.exit(0);
 }
