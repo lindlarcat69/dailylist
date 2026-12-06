@@ -45,29 +45,6 @@ header{display:flex;align-items:center;gap:8px;padding:16px 14px 10px 18px}
 .date{font-size:.87rem;color:var(--ink2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lrn{display:none;-webkit-app-region:no-drag;margin-top:4px;align-self:flex-start;font-size:.74rem;padding:1px 9px;border-radius:9px;background:#E6EEF8;color:#2F5684;border:0;cursor:pointer;font-family:inherit}
 .lrn.on{display:inline-block}
-/* 據點便籤 */
-.ntools{display:flex;flex-direction:column;gap:8px;position:sticky;top:-2px;z-index:2;background:#FDFDFC;padding:2px 0 8px}
-.nchips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.nchips::-webkit-scrollbar{display:none}
-.nchips button{flex:none;border:1px solid rgba(60,45,0,.12);background:#fff;border-radius:99px;padding:4px 11px;font:inherit;font-size:.8rem;color:var(--ink2);cursor:pointer}
-.nchips button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-.nt{position:relative;background:#fff;border-radius:14px;padding:11px 13px 10px 17px;display:flex;flex-direction:column;gap:5px;border:1px solid rgba(60,45,0,.07);overflow:hidden}
-.nt::before{content:'';position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--cc)}
-.nt .ntop{display:flex;align-items:center;gap:6px;font-size:.74rem}
-.nt .ncat{padding:1px 8px;border-radius:8px;background:var(--cb);color:var(--cc);font-weight:600}
-.nt .nsc{color:var(--ink3)}
-.nt .nchg{margin-left:auto;color:#B23A1C;font-weight:600;display:flex;align-items:center;gap:4px}.nt .nchg::before{content:'';width:7px;height:7px;border-radius:50%;background:#E0492B}
-.nt .ntt{font-size:1.12rem;font-weight:700;line-height:1.35;color:var(--ink);word-break:break-word}
-.nt .ncd{font-size:.88rem;color:var(--ink2);line-height:1.5;word-break:break-word}
-.nt .ntg{display:flex;flex-wrap:wrap;gap:4px}.nt .ntg span{font-size:.76rem;color:#2F5684;background:#EEF3F9;border-radius:7px;padding:0 6px;cursor:pointer}
-.nt .nst{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
-.nt .stp{font-size:.72rem;border:1.5px solid #C0503A;color:#C0503A;border-radius:6px;padding:0 5px;transform:rotate(-2deg);font-weight:600;opacity:.85;background:rgba(255,255,255,.6)}
-.nt .nft{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:.74rem;color:var(--ink3)}
-.nt .nft .who2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nt .nft button{border:0;background:transparent;font:inherit;font-size:.76rem;color:var(--ink3);cursor:pointer;padding:3px 4px}
-.nt .ncf{border:1px solid var(--accent)!important;color:var(--accent)!important;border-radius:9px;padding:3px 9px!important;font-weight:600}
-.nt .ncf.on{background:var(--accent)!important;color:#fff!important}
-.ncats{display:flex;flex-wrap:wrap;gap:6px}.ncats button{border:1.5px solid var(--cb);background:var(--cb);color:var(--cc);border-radius:10px;padding:5px 11px;font:inherit;font-size:.85rem;cursor:pointer}
-.ncats button.on{border-color:var(--cc);font-weight:700}
 .hb .dot{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#E0492B;display:none}
 .lk{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid rgba(60,45,0,.08);border-radius:14px;padding:10px 12px}
 .lk .kc{display:inline-flex;align-items:center;gap:4px;font-size:.8rem;padding:2px 4px 2px 9px;border-radius:9px;background:#E6EEF8;color:#2F5684;margin:0 4px 4px 0}
@@ -1038,10 +1015,7 @@ function startPrefs(){
 }
 
 /* ── 據點便籤 ── */
-const NCATS = [['採購','#2E7D4F','#E3F1E8'],['活動需求','#7A4BB0','#F0E8F8'],['報修','#B23A1C','#FBE5DF'],['廚房品項','#B66A00','#FCEFD9'],['行政','#2F5684','#E6EEF8'],['其他','#6B6458','#EFEBE3']];
-const catVar = c => { const x = NCATS.find(n=>n[0]===c) || NCATS[5]; return `--cc:${x[1]};--cb:${x[2]}`; };
-const NT = { list:[], q:'', f:'all', sort:'new', fresh:new Set(), seen:(()=>{ try{ return JSON.parse(localStorage.getItem('noteSeen')||'{}'); }catch(e){ return {}; } })() };
-const mdS = iso => { const d=new Date(iso); return isNaN(d) ? '' : `${d.getMonth()+1}/${d.getDate()}`; };
+const NT = { list:[], fresh:new Set(), seen:(()=>{ try{ return JSON.parse(localStorage.getItem('noteSeen')||'{}'); }catch(e){ return {}; } })() };
 function myUid(){ const m = window.Cloud && Cloud.current(); return m ? m.uid : ''; }
 function noteChanged(n){ const u=myUid(); return n.author===u && n.updatedBy && n.updatedBy!==u && !n.deleted && (n.updated||'') > (NT.seen[n.id]||n.created||''); }
 function noteDot(){ const d=$('#noteDot'); if (d) d.style.display = NT.list.some(noteChanged) ? 'block' : 'none'; }
@@ -1052,7 +1026,6 @@ function startNotesWatch(){
     const cut = Date.now() - 30*864e5;
     for (const n of list) if (n.deleted && n.deletedAt && new Date(n.deletedAt).getTime() < cut) Cloud.purgeNote(n.id).catch(()=>{});
     noteDot();
-    if ($('#ntList')) drawNotes();
     pushBoard();
     // 別人改了我寫的便條 → Windows 通知（每次修改只通知一次）
     let nf = {}; try { nf = JSON.parse(localStorage.getItem('noteNotified')||'{}'); } catch(e){}
@@ -1079,113 +1052,6 @@ async function doRpc(e){
   try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }
   catch(err){ res = { ok:false, msg: err.message||String(err) }; }
   api('/api/rpc/result', { id:e.id, res });
-}
-function openNotes(){
-  NT.fresh = new Set(NT.list.filter(noteChanged).map(n=>n.id));
-  for (const n of NT.list) if (NT.fresh.has(n.id)) NT.seen[n.id] = n.updated;
-  try{ localStorage.setItem('noteSeen', JSON.stringify(NT.seen)); }catch(e){}
-  noteDot();
-  const site = Cloud.site();
-  sheet('📌 據點便籤', `<div class="ntools">
-      <input class="inp" id="ntQ" placeholder="🔍 搜尋（例如：凍番茄、報修、#優良農產）" value="${esc(NT.q)}">
-      <div class="nchips" id="ntF">${[['all','全部'],['site',`${site}能用的`],['mine','我寫的'],...NCATS.map(c=>[c[0],c[0]])].map(([k,l])=>`<button data-f="${esc(k)}" class="${NT.f===k?'on':''}">${esc(l)}</button>`).join('')}</div>
-      <div style="display:flex;align-items:center;gap:8px"><span class="hint" id="ntN" style="flex:1"></span>
-        <select class="inp" id="ntS" style="width:auto;height:32px;font-size:.82rem;padding:0 8px"><option value="new">最新的在上面</option><option value="confirm">最多人確認</option><option value="cat">依分類</option></select></div>
-    </div><div id="ntList" style="display:flex;flex-direction:column;gap:10px"></div>
-    <button class="mini" id="ntTrash" style="margin-top:6px">🗑 垃圾桶（刪掉的會放 30 天）</button>`,
-    `<button class="btn pri" id="ntNew">＋ 寫一張便籤</button>`);
-  $('#ntS').value = NT.sort;
-  $('#ntQ').oninput = ev => { NT.q = ev.target.value; drawNotes(); };
-  $('#ntS').onchange = ev => { NT.sort = ev.target.value; drawNotes(); };
-  $('#ntF').onclick = ev => { const b=ev.target.closest('[data-f]'); if(!b) return; NT.f=b.dataset.f; $('#ntF').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b)); drawNotes(); };
-  $('#ntNew').onclick = () => openNoteEditor({});
-  $('#ntTrash').onclick = openTrash;
-  drawNotes();
-}
-function stamps(n){
-  const by = {};
-  for (const c of Object.values(n.confirms||{})) { const k=c.site||'其他'; if (!by[k] || c.at > by[k].at) by[k] = { at:c.at, n:(by[k]?by[k].n:0) }; by[k].n = (by[k].n||0)+1; }
-  return Object.entries(by).sort((a,b)=>a[1].at<b[1].at?1:-1).map(([s,v])=>`<span class="stp" title="${v.n} 人確認過，最近一次 ${mdS(v.at)}">${esc(s)} ${mdS(v.at)}${v.n>1?' ×'+v.n:''}</span>`).join('');
-}
-function noteCard(n){
-  const u = myUid(), mine = (n.confirms||{})[u], nc = Object.keys(n.confirms||{}).length;
-  const edited = n.updatedBy && (n.updatedBy !== n.author || n.updated !== n.created);
-  return `<div class="nt" style="${catVar(n.cat)}" data-n="${n.id}">
-    <div class="ntop"><span class="ncat">${esc(n.cat||'其他')}</span><span class="nsc">${n.scope==='all'?'全部據點':'📍 '+esc(n.scope)}</span>${NT.fresh.has(n.id)?`<span class="nchg">${esc(n.updatedByName)} 改過你的便籤</span>`:''}</div>
-    <div class="ntt">${esc(n.title)}</div>
-    ${n.cond?`<div class="ncd">${esc(n.cond)}</div>`:''}
-    ${(n.tags||[]).length?`<div class="ntg">${n.tags.map(t=>`<span data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}</div>`:''}
-    ${nc?`<div class="nst">${stamps(n)}</div>`:''}
-    <div class="who2" style="font-size:.74rem;color:var(--ink3)">${esc(n.authorName)}（${esc(n.authorSite||'')}）${mdS(n.created)} 寫的${edited?`・✏ ${esc(n.updatedByName)} ${mdS(n.updated)} 改過`:''}</div>
-    <div class="nft" style="margin-top:0"><span style="flex:1"></span><button data-ne="${n.id}">編輯</button>${(n.hist||[]).length?`<button data-nh="${n.id}">紀錄</button>`:''}<button data-nd="${n.id}">刪除</button>
-      <button class="ncf ${mine?'on':''}" data-nc="${n.id}">${mine?'✓ 已確認':'我也確認過'}</button></div>
-  </div>`;
-}
-function drawNotes(){
-  const box=$('#ntList'); if(!box) return;
-  const site=Cloud.site(), u=myUid(), q=NT.q.trim().toLowerCase().replace(/^#/,'');
-  let list = NT.list.filter(n=>!n.deleted);
-  if (NT.f==='site') list = list.filter(n=>n.scope==='all'||n.scope===site);
-  else if (NT.f==='mine') list = list.filter(n=>n.author===u);
-  else if (NT.f!=='all') list = list.filter(n=>n.cat===NT.f);
-  if (q) list = list.filter(n=>[n.title,n.cond,n.cat,n.scope==='all'?'全部據點':n.scope,n.authorName,...(n.tags||[])].join(' ').toLowerCase().includes(q));
-  const nc = n => Object.keys(n.confirms||{}).length;
-  list.sort((a,b)=> (NT.fresh.has(b.id)-NT.fresh.has(a.id)) ||
-    (NT.sort==='confirm' ? nc(b)-nc(a) : NT.sort==='cat' ? NCATS.findIndex(c=>c[0]===a.cat)-NCATS.findIndex(c=>c[0]===b.cat) : 0) || ((b.updated||'')>(a.updated||'')?1:-1));
-  $('#ntN').textContent = `${list.length} 張${q||NT.f!=='all'?`（共 ${NT.list.filter(n=>!n.deleted).length} 張）`:''}`;
-  box.innerHTML = list.length ? list.map(noteCard).join('') : `<div class="hint" style="text-align:center;padding:22px 0">${NT.list.some(n=>!n.deleted)?'找不到符合的便籤':'還沒有便籤。<br>常常要問人、容易忘的規定（叫貨時間、找誰修東西），寫一張大家都看得到。'}</div>`;
-  box.querySelectorAll('[data-tag]').forEach(t=>t.onclick=()=>{ NT.q='#'+t.dataset.tag; $('#ntQ').value=NT.q; drawNotes(); });
-  box.querySelectorAll('[data-nc]').forEach(b=>b.onclick=async()=>{ const n=NT.list.find(x=>x.id===b.dataset.nc); const on=!(n.confirms||{})[u];
-    try{ await Cloud.confirmNote(n.id, on); if(on) toast(`已蓋章：${site} ${mdS(new Date().toISOString())}`); }catch(e){ toast('沒存到：'+e.message,true); } });
-  box.querySelectorAll('[data-ne]').forEach(b=>b.onclick=()=>openNoteEditor(NT.list.find(x=>x.id===b.dataset.ne)));
-  box.querySelectorAll('[data-nh]').forEach(b=>b.onclick=()=>openNoteHist(NT.list.find(x=>x.id===b.dataset.nh)));
-  box.querySelectorAll('[data-nd]').forEach(b=>b.onclick=async()=>{
-    if (b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='確定？'; b.style.color='#B23A1C'; return; }
-    try{ await Cloud.trashNote(b.dataset.nd, true); toast('已移到垃圾桶，30 天內可以救回來'); }catch(e){ toast('刪不掉：'+e.message,true); } });
-}
-function openNoteEditor(n){
-  const site = Cloud.site(), E = { title:n.title||'', cond:n.cond||'', cat:n.cat||'', tags:(n.tags||[]).slice(), scope:n.scope||'all' };
-  const sites = (Cloud.SITES||[]).filter(x=>x!=='其他');
-  sheet(n.id?'編輯便籤':'寫一張便籤', `<div style="display:flex;flex-direction:column;gap:14px">
-    <div><span class="lab">重點（一句話，會用大字顯示）</span><input class="inp" id="neT" maxlength="60" placeholder="例如：凍番茄改向優良農產叫貨" value="${esc(E.title)}" style="font-size:1.05rem;font-weight:600"></div>
-    <div><span class="lab">條件／補充（選填）</span><textarea class="inp" id="neC" rows="2" maxlength="300" placeholder="例如：每週三前下單，最少 10 箱" style="height:auto;padding:9px 12px;resize:vertical">${esc(E.cond)}</textarea></div>
-    <div><span class="lab">分類</span><div class="ncats" id="neK">${NCATS.map(c=>`<button data-k="${c[0]}" style="${catVar(c[0])}" class="${E.cat===c[0]?'on':''}">${c[0]}</button>`).join('')}</div></div>
-    <div><span class="lab">哪些據點適用</span><select class="inp" id="neS"><option value="all">全部據點</option>${sites.map(x=>`<option value="${x}">${x}${x===site?'（我的據點）':''}</option>`).join('')}</select></div>
-    <div><span class="lab">#標籤（選填，用空白隔開）</span><input class="inp" id="neG" placeholder="例如：凍番茄 優良農產" value="${esc(E.tags.join(' '))}"></div>
-    ${n.id?`<div class="hint">修改後，大家都會看到「✏ ${esc((Cloud.current()||{}).name||'')} 改過」，原本寫的人會看到紅點。舊的內容會留在「紀錄」裡。</div>`:'<div class="hint">寫好後所有據點的人都看得到，大家都可以修改、蓋「我也確認過」。</div>'}
-  </div>`, `<button class="btn" id="neX">取消</button><button class="btn pri" id="neGo">${n.id?'儲存':'貼上去'}</button>`);
-  $('#neS').value = E.scope;
-  $('#neK').onclick = ev => { const b=ev.target.closest('[data-k]'); if(!b) return; E.cat=b.dataset.k; $('#neK').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); };
-  $('#neX').onclick = () => openNotes();
-  setTimeout(()=>$('#neT').focus(), 250);
-  $('#neGo').onclick = async () => {
-    E.title = $('#neT').value.trim(); E.cond = $('#neC').value.trim(); E.scope = $('#neS').value;
-    E.tags = [...new Set($('#neG').value.split(/[\s,，、#]+/).map(x=>x.trim()).filter(Boolean))].slice(0,8);
-    if (!E.title) { toast('重點要寫',true); return; }
-    if (!E.cat) { toast('選一個分類',true); return; }
-    const b=$('#neGo'); b.disabled=true; b.textContent='送出中…';
-    try { await Cloud.saveNote(E, n.id); toast(n.id?'已儲存':'貼好了，大家都看得到'); openNotes(); }
-    catch(e){ toast('沒存到：'+e.message,true); b.disabled=false; b.textContent='再試一次'; }
-  };
-}
-function openNoteHist(n){
-  const vs = [{ at:n.updated, by:n.updatedByName, title:n.title, cond:n.cond, cat:n.cat, tags:n.tags||[], scope:n.scope, now:true }, ...(n.hist||[])];
-  sheet('修改紀錄', `<div style="display:flex;flex-direction:column;gap:10px">${vs.map(v=>`<div class="nt" style="${catVar(v.cat)}">
-      <div class="ntop"><span class="ncat">${esc(v.cat)}</span><span class="nsc">${v.scope==='all'?'全部據點':'📍 '+esc(v.scope)}</span><span style="margin-left:auto;color:var(--ink3)">${v.now?'現在的版本・':''}${esc(v.by||'')} ${mdS(v.at)}</span></div>
-      <div class="ntt" style="font-size:1rem">${esc(v.title)}</div>${v.cond?`<div class="ncd">${esc(v.cond)}</div>`:''}
-      ${(v.tags||[]).length?`<div class="ntg">${v.tags.map(t=>`<span>#${esc(t)}</span>`).join('')}</div>`:''}</div>`).join('')}
-    <div class="hint">由新到舊排列，最多保留 20 次修改。</div></div>`, `<button class="btn" id="nhB">← 回便籤</button>`);
-  $('#nhB').onclick = () => openNotes();
-}
-function openTrash(){
-  const list = NT.list.filter(n=>n.deleted).sort((a,b)=>(b.deletedAt||'')>(a.deletedAt||'')?1:-1);
-  sheet('🗑 垃圾桶', `<div style="display:flex;flex-direction:column;gap:10px">${list.length?list.map(n=>{ const left=Math.max(0,30-Math.floor((Date.now()-new Date(n.deletedAt).getTime())/864e5));
-      return `<div class="nt" style="${catVar(n.cat)};opacity:.85"><div class="ntt" style="font-size:1rem">${esc(n.title)}</div>${n.cond?`<div class="ncd">${esc(n.cond)}</div>`:''}
-      <div class="nft"><span class="who2">${esc(n.deletedByName||'')} ${mdS(n.deletedAt)} 刪的・還剩 ${left} 天</span><button class="ncf" data-nr="${n.id}">救回來</button></div></div>`; }).join('')
-    :'<div class="hint" style="text-align:center;padding:20px 0">垃圾桶是空的</div>'}
-    <div class="hint">刪掉的便籤會在這裡放 30 天，之後自動清掉。</div></div>`, `<button class="btn" id="ntB">← 回便籤</button>`);
-  $('#ntB').onclick = () => openNotes();
-  document.querySelectorAll('[data-nr]').forEach(b=>b.onclick=async()=>{ try{ await Cloud.trashNote(b.dataset.nr,false); toast('救回來了'); openTrash(); }catch(e){ toast('失敗：'+e.message,true); } });
 }
 $('#bNote').onclick = () => openBoard();
 
@@ -1498,6 +1364,7 @@ function startAsgWatch(){
   Cloud.watchAssignments(async x => {
     const r = await api('/api/asg/sync', { ...x, uid:m.uid });
     for (const p of (r.push||[])) Cloud.setAsgStatus(p.id, p.occ, p.s).catch(()=>{});
+    for (const p of (r.pruneAsg||[])) Cloud.pruneAsg(p.id, p.paths).catch(()=>{});
     for (const f of (r.fresh||[])) toast(`📋 ${f.from} 指派給你：${f.name}`);
     if ($('#sheet').classList.contains('on') && $('#asgBody')) { await load(); drawAssign(); }
   }, err => console.warn('指派：', err));

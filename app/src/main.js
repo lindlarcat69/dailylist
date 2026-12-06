@@ -120,6 +120,28 @@ function save() {
     fs.renameSync(tmp, DATA_FILE);
   } catch (e) { logError('存檔失敗：' + e); }
 }
+// 雲端一筆資料最大 1MB：打勾、跳過、逾時這些紀錄只留最近 90 天（完整紀錄在本機「工作紀錄」裡）
+const KEEP_DAYS = 90;
+function prune() {
+  const cut = d2s(addDays(today(), -KEEP_DAYS)), alive = new Set(D.tasks.map(t => t.id));
+  const old = occ => /^\d{4}-\d{2}-\d{2}$/.test(occ) && occ < cut;
+  let n = 0;
+  for (const k of ['done', 'skipped', 'moved', 'overdue']) {
+    const m = D[k] || {};
+    for (const id of Object.keys(m)) {
+      const before = m[id].length;
+      m[id] = m[id].filter(o => !old(o));
+      if (!m[id].length || (!alive.has(id) && !id.startsWith('as_') && (D.deleted || {})[id])) delete m[id];
+      n += before - ((m[id] || []).length);
+    }
+  }
+  for (const k of Object.keys(D.doneAt || {})) { const occ = k.slice(k.lastIndexOf('|') + 1); if (old(occ) || !(D.done[k.slice(0, k.lastIndexOf('|'))] || []).includes(occ)) { delete D.doneAt[k]; n++; } }
+  const tcut = Date.now() - KEEP_DAYS * 864e5;
+  for (const [id, ts] of Object.entries(D.deleted || {})) if (typeof ts === 'number' && ts < tcut) { delete D.deleted[id]; n++; }
+  for (const [id, ds] of Object.entries(D.reminded || {})) if (!alive.has(id) && !String(id).startsWith('as_')) { delete D.reminded[id]; n++; }
+  if (n) { logError(`整理舊紀錄：清掉 ${n} 筆（只留最近 ${KEEP_DAYS} 天）`); save(); }
+  return n;
+}
 function backup() {
   try {
     if (!fs.existsSync(DATA_FILE)) return;
@@ -614,7 +636,7 @@ function tick() {
   try {
     const d = today(), ds = d2s(d), nowMs = Date.now(), now = nowISO();
     const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
-    if (ds !== lastDaySeen) { lastDaySeen = ds; backup(); APPROVED = null; D.alarm = {}; ALARMS.clear(); sendAlarms(); send({ kind: 'newday' }); }
+    if (ds !== lastDaySeen) { lastDaySeen = ds; backup(); prune(); APPROVED = null; D.alarm = {}; ALARMS.clear(); sendAlarms(); send({ kind: 'newday' }); }
     let changed = false;
     for (const t of allTasks().slice()) {
       // 「提醒我…」設定的單次提醒
@@ -765,7 +787,18 @@ function asgSync(b) {
   }
   applying = true; try { save(); } finally { applying = false; }
   send({ kind: 'refresh' });
-  return { ok: true, push, fresh: fresh.map(a => ({ from: a.fromName, name: (a.task || {}).name })) };
+  // 我指派出去的：完成狀態也只留最近 90 天（一天整理一次）
+  const pruneAsg = [];
+  if (D.asgPruned !== d2s(today())) {
+    D.asgPruned = d2s(today());
+    const cut = d2s(addDays(today(), -KEEP_DAYS));
+    for (const a of D.asgCache.sent) {
+      const paths = [];
+      for (const [u, m] of Object.entries(a.st || {})) for (const occ of Object.keys(m || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(occ) && occ < cut) paths.push([u, occ]);
+      if (paths.length) pruneAsg.push({ id: a.id, paths: paths.slice(0, 400) });
+    }
+  }
+  return { ok: true, push, pruneAsg, fresh: fresh.map(a => ({ from: a.fromName, name: (a.task || {}).name })) };
 }
 
 
@@ -1299,6 +1332,7 @@ else {
     load();
     if (!D.cloud) D.cloud = {};
     if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');
+    try { prune(); } catch (e) { logError('整理舊紀錄：' + e); }
     buildAsg();   // 先用上次存的指派資料，沒網路也看得到
     LEARN = Learn.createLearn({ dir: DATA_DIR, enabled: learnOn, dueTasks: learnDue, onDetect: learnDetect, log: logError });
     LEARN.sync();
@@ -1320,24 +1354,16 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
+  win.webContents.on('console-message', (e, l, m) => { if (l >= 2) console.log('CONSOLE', m); });
   const log = (...a) => console.log('T', ...a);
-  let dirty = 0; const realSend = send; send = ev => { if (ev.kind === 'prefsDirty') dirty++; realSend(ev); };
-  const png = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==').toPNG();
-  // 學校電腦：本來就是黃杰在用，有狗（舊版沒有 prefsOwner）
-  fs.writeFileSync(path.join(BG_DIR, '狗.png'), Buffer.concat([png, Buffer.from('dog')]));
-  API['cloud/bind']({ uid: 'huang', name: '黃杰', role: 'admin' });
-  const r = API['prefs/apply']({ p: { s: { opacity: .5 }, k: 'AIzaHUANGKEY_xxxxxxxxxxxxxxxxxxxxxxxxxxxx', bgs: [{ h: 'cat1', n: '貓.png' }] } });
-  API['prefs/bgSave']({ h: 'cat1', n: '貓.png', d: 'data:image/jpeg;base64,' + png.toString('base64'), last: true });
-  log('school bgs', JSON.stringify(bgList().map(b => b.n)));
-  dirty = 0; prefsCheck(); await wait(3500); log('push after merge (should be 1)', dirty);
-  API['prefs/pushed']({});
-  // 之後家裡刪掉狗 → 學校跟著刪（不是第一次，不合併）
-  API['prefs/apply']({ p: { s: { opacity: .5 }, k: 'AIzaHUANGKEY_xxxxxxxxxxxxxxxxxxxxxxxxxxxx', bgs: [{ h: 'cat1', n: '貓.png' }] } });
-  log('after home removed dog', JSON.stringify(bgList().map(b => b.n)));
-  // 換別人登入 → 不合併
-  API['cloud/bind']({ uid: 'mei', name: '小美' });
-  fs.writeFileSync(path.join(BG_DIR, '殘留.png'), png);
-  API['prefs/apply']({ p: { s: {}, k: '', bgs: [] } });
-  log('mei bgs (should be empty)', JSON.stringify(bgList().map(b => b.n)));
+  D.tasks.push({ note: '', monthday: 1, date: '', remind: '', action: blankAction(), id: 'd1', name: '日食材比對', freq: 'daily', days: [0,1,2,3,4,5,6], created: '2025-01-01' });
+  for (let i = 399; i >= 0; i--) { const o = d2s(addDays(today(), -i)); mark('done', 'd1', o, true); D.doneAt['d1|' + o] = new Date().toISOString(); }
+  D.done.gone = ['2026-12-01']; D.deleted.gone = Date.now() - 100 * 864e5; D.deleted.recent = Date.now();
+  const sz0 = JSON.stringify(syncPayload()).length;
+  log('removed', prune());
+  log('done d1', D.done.d1.length, 'doneAt', Object.keys(D.doneAt).length, 'gone', !!D.done.gone, 'tomb', Object.keys(D.deleted).join(','), 'size', sz0, '->', JSON.stringify(syncPayload()).length);
+  send({ kind: 'refresh' }); await wait(800);
+  await win.webContents.executeJavaScript(`closeModal(); openSettings && openSettings(); 1`).catch(e => log('ERR', e.message)); await wait(600);
+  fs.writeFileSync(path.join(dir, 'm1.png'), (await win.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }

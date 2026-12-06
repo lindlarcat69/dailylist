@@ -207,6 +207,12 @@ const Cloud = {
       st: {}, created: new Date().toISOString(), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
     return r.id;
   },
+  /** 指派的人整理舊的完成紀錄 */
+  async pruneAsg(id, paths) {
+    if (!paths.length) return;
+    const args = []; for (const [u, occ] of paths) args.push(new FieldPath('st', u, occ), deleteField());
+    await updateDoc(doc(db, 'assignments', id), ...args);
+  },
   async unassign(id) { await deleteDoc(doc(db, 'assignments', id)); },
   /** 被指派的人回報：完成／逾時／取消（s = null） */
   async setAsgStatus(id, occ, s) {
