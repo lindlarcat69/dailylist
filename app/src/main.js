@@ -1354,16 +1354,12 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  win.webContents.on('console-message', (e, l, m) => { if (l >= 2) console.log('CONSOLE', m); });
-  const log = (...a) => console.log('T', ...a);
-  D.tasks.push({ note: '', monthday: 1, date: '', remind: '', action: blankAction(), id: 'd1', name: '日食材比對', freq: 'daily', days: [0,1,2,3,4,5,6], created: '2025-01-01' });
-  for (let i = 399; i >= 0; i--) { const o = d2s(addDays(today(), -i)); mark('done', 'd1', o, true); D.doneAt['d1|' + o] = new Date().toISOString(); }
-  D.done.gone = ['2026-12-01']; D.deleted.gone = Date.now() - 100 * 864e5; D.deleted.recent = Date.now();
-  const sz0 = JSON.stringify(syncPayload()).length;
-  log('removed', prune());
-  log('done d1', D.done.d1.length, 'doneAt', Object.keys(D.doneAt).length, 'gone', !!D.done.gone, 'tomb', Object.keys(D.deleted).join(','), 'size', sz0, '->', JSON.stringify(syncPayload()).length);
-  send({ kind: 'refresh' }); await wait(800);
-  await win.webContents.executeJavaScript(`closeModal(); openSettings && openSettings(); 1`).catch(e => log('ERR', e.message)); await wait(600);
-  fs.writeFileSync(path.join(dir, 'm1.png'), (await win.webContents.capturePage()).toPNG());
+  const now = new Date().toISOString(), y = new Date(Date.now() - 864e5).toISOString();
+  const notes = [{ id: 'n1', title: '這週五校慶', cond: '', cat: '活動需求', tags: [], scope: '林口', author: 'me', authorName: '黃杰', authorSite: '林口', created: y, updated: y, updatedBy: 'me', updatedByName: '黃杰',
+    confirms: { me: { name: '黃杰', site: '林口', at: y }, x: { name: '王營養師', site: '林口', at: now } }, reads: { x: { name: '王營養師', at: y } }, x: 60, y: 60, rot: -1 }];
+  API['board/notes']({ notes, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin' }, sites: ['林口', '崇光'], fresh: [] });
+  openBoard(); await wait(2500); boardWin.setSize(1300, 820); await wait(600);
+  await boardWin.webContents.executeJavaScript(`__board.uiRef.board='林口'; document.querySelector('[data-b="林口"]').click(); setTimeout(()=>__board.openNote(__board.B().notes[0]),300); 1`); await wait(1200);
+  fs.writeFileSync(path.join(dir, 'c1.png'), (await boardWin.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }

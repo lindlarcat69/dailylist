@@ -261,11 +261,12 @@ function posOf(n, idx){
   if (n.x != null && n.y != null) return { x: n.x, y: n.y, rot: n.rot || 0 };
   return { ...slot(idx), rot: ((n.id.charCodeAt(0) + n.id.charCodeAt(1)) % 7) - 3 };
 }
+// 「我也確認過」的章：蓋確認的人的名字和日期，越左邊越早確認
 function stamps(n){
-  const by = {};
-  for (const c of Object.values(n.confirms || {})) { const k = c.site || '其他'; by[k] = by[k] || { at: '', n: 0 }; by[k].n++; if (c.at > by[k].at) by[k].at = c.at; }
-  return Object.entries(by).sort((a,b)=>a[1].at<b[1].at?1:-1).slice(0,3).map(([s,v]) => `<span class="stp">${esc(s)} ${md(v.at)}${v.n>1?'×'+v.n:''}</span>`).join('');
+  return Object.values(n.confirms || {}).sort((a,b) => a.at < b.at ? -1 : 1)
+    .map(c => `<span class="stp" title="${esc(c.name)}（${esc(c.site||'')}）${mdhm(c.at)} 確認過">${esc(c.name)} ${md(c.at)}</span>`).join('');
 }
+
 // 已閱印章：名字的後兩個字，越左邊越早看
 const sealName = nm => { const a = [...String(nm || '').trim()]; return a.slice(-2).join('') || '?'; };
 const readList = n => Object.entries(n.reads || {}).filter(([u]) => u !== n.author).map(([u, r]) => ({ u, ...r })).sort((a, b) => a.at < b.at ? -1 : 1);
@@ -489,7 +490,7 @@ function openNote(n){
   const [cat, col] = catOf(n.cat), u = (B.me || {}).uid, mine = (n.confirms || {})[u], isAuthor = n.author === u;
   // 已閱：第一次點開就記下來
   if (u && !isAuthor && !(n.reads || {})[u]) { n.reads = { ...(n.reads || {}), [u]: { name: B.me.name, site: B.me.site, at: new Date().toISOString() } }; draw(); rpc('readNote', n.id).catch(() => {}); }
-  const cf = Object.values(n.confirms || {}).sort((a,b) => a.at < b.at ? 1 : -1), rs = readList(n);
+  const cf = Object.values(n.confirms || {}).sort((a,b) => a.at < b.at ? -1 : 1), rs = readList(n);
   const vers = [{ ...n, at: n.updated, by: n.updatedByName }, ...(n.hist || [])];
   const edits = []; for (let i = 0; i < vers.length - 1; i++) { const d = diffs(vers[i], vers[i + 1]); if (d.length) edits.push({ by: vers[i].by || '', at: vers[i].at, d }); }
   pop(`<button class="x">✕</button>
@@ -501,10 +502,10 @@ function openNote(n){
       <button class="btn ${mine?'on':''}" id="pc">${mine?'✓ 我確認過了':'👍 我也確認過'}</button>
       <button class="btn" id="pe">${isAuthor ? '✏ 編輯' : '✏ 建議修改'}</button>
     </div>
-    ${cf.length?`<div class="sec"><b>👍 確認過（${cf.length}）</b><div class="rd">${cf.map(c=>`<span><span class="stp">${esc(c.site||'')} ${md(c.at)}</span>${esc(c.name)}</span>`).join('')}</div></div>`:''}
+    ${cf.length?`<div class="sec"><b>👍 確認過（${cf.length}）</b><div class="rd">${cf.map(c=>`<span><span class="stp">${esc(c.name)} ${md(c.at)}</span><small>${esc(c.site||'')}　${mdhm(c.at)}</small></span>`).join('')}</div></div>`:''}
     <div class="sec"><b>👀 已閱（${rs.length}）</b>${rs.length?`<div class="rd">${rs.map((r,i)=>`<span>${sealHtml(r,i)}${esc(r.name)} <small>${mdhm(r.at)}</small></span>`).join('')}</div>`:'<div class="meta" style="margin-top:6px">還沒有人看過</div>'}</div>
     <div class="sec"><b>✏ 修改紀錄（${edits.length}）</b>${edits.length?edits.map(e=>`<div class="chg"><small>${esc(e.by)}　${mdhm(e.at)}</small>${e.d.join('<br>')}</div>`).join(''):'<div class="meta" style="margin-top:6px">還沒有人改過</div>'}</div>`, colorOf(n));
-  $('#pc').onclick = async () => { try { await rpc('confirmNote', n.id, !mine); toast(mine ? '已取消確認' : `已蓋章：${(B.me||{}).site||''} ${md(new Date().toISOString())}`); closePop(); } catch (e) { toast('沒存到：' + e.message, true); } };
+  $('#pc').onclick = async () => { try { await rpc('confirmNote', n.id, !mine); toast(mine ? '已取消確認' : `已蓋章：${(B.me||{}).name||''} ${md(new Date().toISOString())}`); closePop(); } catch (e) { toast('沒存到：' + e.message, true); } };
   $('#pe').onclick = () => openEditor(n);
 }
 function openEditor(n){
