@@ -71,7 +71,7 @@ function templateTasks() {
   ];
 }
 const DEFAULT_SETTINGS = { name: '', opacity: 0.72, fontScale: 1, bgOn: true, bgInterval: 30, onTop: false, autostart: true,
-  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null, learn: true };
+  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null, learn: true, snoozeMin: 10 };
 
 let D = { settings: { ...DEFAULT_SETTINGS }, tasks: [], done: {}, skipped: {}, moved: {}, doneAt: {}, snooze: {}, reminded: {}, lastSeen: '', firstRun: true,
   promoteAsked: {}, deleted: {}, cloud: {}, overdue: {}, alarm: {} };
@@ -611,7 +611,7 @@ function showAlarm(card) {
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
   // 右下角的小卡片；清單攤開在右邊時，放在清單的左邊，不會蓋住清單
   const wa = screen.getPrimaryDisplay().workArea;
-  const W = Math.round(Math.min(480, Math.max(360, wa.width / 4))), H = 200;
+  const W = Math.round(Math.min(480, Math.max(360, wa.width / 4))), H = 214;
   let right = wa.x + wa.width - 8;
   if (win && !collapsed && win.isVisible()) { const b = win.getBounds(); if (b.x + b.width > wa.x + wa.width - 40) right = b.x + SHADOW - 4; }
   alarmWin = new BrowserWindow({ width: W, height: H, x: right - W, y: wa.y + wa.height - H - 8,
@@ -626,7 +626,7 @@ function showAlarm(card) {
 function sendAlarms() {
   if (!alarmWin || alarmWin.isDestroyed()) return;
   if (!ALARMS.size) { alarmWin.close(); return; }
-  alarmWin.webContents.send('ev', { kind: 'alarms', list: [...ALARMS.values()] });
+  alarmWin.webContents.send('ev', { kind: 'alarms', list: [...ALARMS.values()], snoozeMin: +S().snoozeMin || 10 });
 }
 function dropAlarm(key) { ALARMS.delete(key); sendAlarms(); }
 function dropAlarmsFor(id) { for (const k of [...ALARMS.keys()]) if (k.startsWith(id + '|')) ALARMS.delete(k); sendAlarms(); }
@@ -674,12 +674,13 @@ function tick() {
         }
         continue;
       }
-      // 2. 截止前 5 分鐘：最後提醒（不管有沒有在貪睡）
+      // 2. 截止前 5 分鐘：最後提醒（不管有沒有在貪睡、有沒有按「先不要吵我」）
       if (due != null && nowMin >= due - 5 && !st.final) {
-        st.final = true; st.snoozeUntil = 0; changed = true;
+        st.final = true; st.snoozeUntil = 0; st.quiet = false; changed = true;
         showAlarm(alarmCard(t, occ, 'final')); continue;
       }
       // 3. 貪睡時間到了
+      if (st.quiet) continue;
       if (st.snoozeUntil && nowMs >= st.snoozeUntil) {
         st.snoozeUntil = 0; changed = true;
         showAlarm(alarmCard(t, occ, st.final ? 'final' : 'remind')); continue;
@@ -958,7 +959,7 @@ function installUpdate() { quitting = true; save(); if (LEARN) LEARN.stopWatch()
 
 // ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
 // 只有自己讀得到；換電腦登入會自動帶過來，換別人登入會清掉
-const PREF_KEYS = ['opacity', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn'];
+const PREF_KEYS = ['opacity', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn', 'snoozeMin'];
 const BG_MAX = 12;
 let prefsApplying = false, prefsT = null;
 function bgList() {
@@ -1231,7 +1232,7 @@ const API = {
   'learn/auto'(b) { if (LEARN) LEARN.setAuto(b.id, !!b.on); return { ok: true }; },
   'learn/forget'(b) { if (LEARN) LEARN.forget(b.id, b.k); return { ok: true }; },
   'learn/clear'() { if (LEARN) LEARN.clearAll(); return { ok: true }; },
-  'alarm/list'() { return { list: [...ALARMS.values()] }; },
+  'alarm/list'() { return { list: [...ALARMS.values()], snoozeMin: +S().snoozeMin || 10 }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
     if (card.phase === 'update') {
@@ -1241,7 +1242,9 @@ const API = {
       return { ok: true };
     }
     const t = task(card.id); const st = alarmState(b.key);
-    if (b.act === 'snooze') { st.snoozeUntil = Date.now() + 5 * 60 * 1000; dropAlarm(b.key); }
+    if (b.act === 'snooze') { const m = Math.max(1, Math.min(480, +b.min || +S().snoozeMin || 10)); st.snoozeUntil = Date.now() + m * 60 * 1000; dropAlarm(b.key); }
+    // 先不要吵我：不算完成；有截止時間的話，截止前 5 分鐘還會再提醒一次，過了還是會變成逾時
+    else if (b.act === 'quiet') { st.quiet = true; st.snoozeUntil = 0; st.shown = true; dropAlarm(b.key); }
     else if (b.act === 'done') {
       if (t) { mark('done', t.id, card.occ, true); D.doneAt[t.id + '|' + card.occ] = new Date().toISOString();
         if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ: card.occ, s: 'done' });
@@ -1354,12 +1357,23 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  const now = new Date().toISOString(), y = new Date(Date.now() - 864e5).toISOString();
-  const notes = [{ id: 'n1', title: '這週五校慶', cond: '', cat: '活動需求', tags: [], scope: '林口', author: 'me', authorName: '黃杰', authorSite: '林口', created: y, updated: y, updatedBy: 'me', updatedByName: '黃杰',
-    confirms: { me: { name: '黃杰', site: '林口', at: y }, x: { name: '王營養師', site: '林口', at: now } }, reads: { x: { name: '王營養師', at: y } }, x: 60, y: 60, rot: -1 }];
-  API['board/notes']({ notes, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin' }, sites: ['林口', '崇光'], fresh: [] });
-  openBoard(); await wait(2500); boardWin.setSize(1300, 820); await wait(600);
-  await boardWin.webContents.executeJavaScript(`__board.uiRef.board='林口'; document.querySelector('[data-b="林口"]').click(); setTimeout(()=>__board.openNote(__board.B().notes[0]),300); 1`); await wait(1200);
-  fs.writeFileSync(path.join(dir, 'c1.png'), (await boardWin.webContents.capturePage()).toPNG());
+  const log = (...a) => console.log('T', ...a);
+  const now = new Date(), hm = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`, nm = now.getHours() * 60 + now.getMinutes();
+  D.tasks.push({ note: '', monthday: 1, date: '', action: blankAction(), id: 'r1', name: '交成本表', freq: 'daily', days: [0,1,2,3,4,5,6], created: '2025-01-01', remind: hm(Math.max(0, nm - 1)), due: hm(Math.min(1439, nm + 30)) });
+  save(); tick(); await wait(1500);
+  const ds = d2s(today()), key = 'r1|' + ds;
+  log('alarms', [...ALARMS.keys()].join(','));
+  await alarmWin.webContents.executeJavaScript(`document.querySelector('#bl').click(); 1`); await wait(500);
+  fs.writeFileSync(path.join(dir, 's1.png'), (await alarmWin.webContents.capturePage()).toPNG());
+  await alarmWin.webContents.executeJavaScript(`document.querySelector('[data-m="30"]').click(); 1`); await wait(800);
+  const st = alarmState(key); log('snooze min', Math.round((st.snoozeUntil - Date.now()) / 60000));
+  // 再叫出來 → 先不要吵我
+  st.snoozeUntil = Date.now() - 1000; tick(); await wait(1200);
+  await alarmWin.webContents.executeJavaScript(`document.querySelector('#bl').click(); setTimeout(()=>document.querySelector('#pkq').click(),300); 1`); await wait(1200);
+  log('quiet', st.quiet, 'alarms', ALARMS.size);
+  tick(); await wait(300); log('after tick still quiet, alarms', ALARMS.size);
+  // 截止前 5 分鐘：還是要提醒
+  const t = D.tasks.find(x => x.id === 'r1'); t.due = hm(Math.min(1439, nm + 3)); tick(); await wait(800);
+  log('final fired', [...ALARMS.values()].map(c => c.phase).join(','));
   quitting = true; app.exit(0);
 }

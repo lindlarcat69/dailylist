@@ -36,6 +36,16 @@ button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;backgrou
 .overdue .r{background:#8A2F17}
 .stamp{position:absolute;top:14px;font-size:.85rem;border:2px solid;border-radius:10px;padding:1px 9px;opacity:0;background:rgba(255,255,255,.7)}
 .stamp.sr{right:16px;color:var(--accent)} .stamp.sl{left:16px;color:#8A4B0F}
+.pick{position:absolute;inset:0;background:inherit;border-radius:20px;padding:12px 14px;display:flex;flex-direction:column;gap:7px;animation:pk .22s var(--ease)}
+@keyframes pk{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
+.pick .q{font-size:.9rem;font-weight:600;color:var(--ink2);display:flex;align-items:center}
+.pick .q button{margin-left:auto;font-size:.8rem;color:var(--ink3);text-decoration:underline;font-weight:400}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.chips button{height:32px;border-radius:9px;background:rgba(60,45,0,.08);font-size:.86rem;color:var(--ink2)}
+.chips button:hover{background:rgba(60,45,0,.14)}
+.chips button.def{background:var(--accent);color:#fff}
+.quiet{height:34px;border-radius:10px;background:#fff;border:1px solid rgba(60,45,0,.15)!important;font-size:.86rem;color:var(--ink2)}
+.quiet small{color:var(--ink3);font-size:.74rem}
 .open{font-size:.8rem;color:var(--ink3);text-decoration:underline;align-self:flex-start;padding:0}
 </style>
 </head>
@@ -45,13 +55,14 @@ button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;backgrou
 'use strict';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let list = [], busy = false;
+let list = [], busy = false, snoozeMin = 10;
+const SNZ = [[5,'5 分'],[10,'10 分'],[15,'15 分'],[30,'30 分'],[60,'1 小時'],[120,'2 小時']];
 function label(c){
   if (c.phase==='update') return { tag:'⬆ 有新版本', l:'等一下', r:'現在更新', sl:'等一下', sr:'更新', hint:'往右滑：現在更新，幾秒後自動重開　往左滑：1 小時後再問。還有東西沒存，先選等一下' };
   if (c.phase==='detect') return { tag:'🔍 看起來你做完了？', l:'還沒', r:'做完了', sl:'還沒', sr:'打勾', hint:`剛剛用完「${esc(c.label||'')}」。往右滑：打勾　往左滑：還沒做完` };
   if (c.phase==='overdue') return { tag:'⏰ 已逾時，還沒完成', l:'知道了', r:'已經完成', sl:'知道了', sr:'完成', hint:`截止時間 ${c.due} 已經過了。往右滑：其實做完了　往左滑：知道了` };
-  if (c.phase==='final') return { tag:`⚠ 最後提醒・${c.due} 前`, l:'5 分鐘後', r:'完成了', sl:'5 分鐘後', sr:'完成', hint:'往左滑：5 分鐘後再提醒　往右滑：完成' };
-  return { tag:`🔔 提醒${c.remind?'・'+c.remind:''}`, l:'5 分鐘後', r:'完成了', sl:'5 分鐘後', sr:'完成', hint:`往左滑：5 分鐘後再提醒　往右滑：完成${c.due?`（${c.due} 前要完成）`:''}` };
+  if (c.phase==='final') return { tag:`⚠ 最後提醒・${c.due} 前`, l:'稍後提醒…', r:'完成了', sl:'稍後', sr:'完成', hint:'往左滑：選多久後再提醒，或先不要吵我　往右滑：完成' };
+  return { tag:`🔔 提醒${c.remind?'・'+c.remind:''}`, l:'稍後提醒…', r:'完成了', sl:'稍後', sr:'完成', hint:`往左滑：選多久後再提醒，或先不要吵我　往右滑：完成${c.due?`（${c.due} 前要完成）`:''}` };
 }
 function draw(){
   const c = list[0]; if (!c) { $('#stack').innerHTML=''; return; }
@@ -74,14 +85,32 @@ function draw(){
     if (dx>90) act(true); else if (dx<-90) act(false); else setX(0,true); };
   $('#bl').onclick=()=>act(false); $('#br').onclick=()=>act(true);
   $('#open').onclick=()=>window.dl.api('alarm/act',{key:c.key, act:'open'});
+  // 一般提醒往左：先問要多久後再提醒
+  function pick(){
+    setX(0,true);
+    const p=document.createElement('div'); p.className='pick';
+    p.innerHTML=`<div class="q">多久後再提醒？<button id="pkx">← 回去</button></div>
+      <div class="chips">${SNZ.map(([m,l])=>`<button data-m="${m}" class="${m===snoozeMin?'def':''}">${l}</button>`).join('')}</div>
+      <button class="quiet" id="pkq">🔕 先不要吵我 <small>${c.due?(c.phase==='final'?'（還沒完成，過了 '+c.due+' 會變逾時）':'（不算完成，'+c.due+' 前 5 分鐘再提醒一次）'):'（不算完成，今天不再跳出來）'}</small></button>`;
+    el.appendChild(p);
+    p.onpointerdown=e=>e.stopPropagation();
+    p.querySelector('#pkx').onclick=()=>p.remove();
+    p.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>go('snooze', +b.dataset.m, false));
+    p.querySelector('#pkq').onclick=()=>go('quiet', 0, false);
+  }
+  function go(a, min, right){
+    if (busy) return; busy=true; setX(right?520:-520,true);
+    setTimeout(async()=>{ await window.dl.api('alarm/act',{key:c.key, act:a, min}); busy=false; }, 260);
+  }
   function act(right){
+    if (!right && (c.phase==='remind' || c.phase==='final')) return pick();
     if (busy) return; busy=true; setX(right?520:-520,true);
     const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : c.phase==='update' ? 'later' : 'snooze');
     setTimeout(async()=>{ await window.dl.api('alarm/act',{key:c.key, act:a}); busy=false; }, 260);
   }
 }
-window.dl.onEvent(e => { if (e.kind==='alarms'){ list = e.list; draw(); } });
-window.dl.api('alarm/list').then(r => { list = r.list || []; draw(); });
+window.dl.onEvent(e => { if (e.kind==='alarms'){ list = e.list; if (e.snoozeMin) snoozeMin = e.snoozeMin; draw(); } });
+window.dl.api('alarm/list').then(r => { list = r.list || []; if (r.snoozeMin) snoozeMin = r.snoozeMin; draw(); });
 </script>
 </body>
 </html>

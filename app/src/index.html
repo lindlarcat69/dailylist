@@ -809,6 +809,7 @@ function openSettings(){
     <div class="set"><div>開機自動打開</div>${sw('stAuto', s.autostart)}</div>
     <div class="set"><div>關機前檢查沒做完的<small>還有沒做完的會先跳出來問</small></div>${sw('stShut', s.shutdownCheck)}</div>
     <div class="set"><div>Windows 右下角通知</div>${sw('stToast', s.toast)}</div>
+    <div class="set"><div>提醒卡片「稍後提醒」預設<small>往左滑時預設選這個，也可以每次自己挑</small></div><select class="inp" id="stSnz" style="width:auto;height:34px">${[[5,'5 分鐘'],[10,'10 分鐘'],[15,'15 分鐘'],[30,'30 分鐘'],[60,'1 小時'],[120,'2 小時']].map(([m,l])=>`<option value="${m}" ${(+s.snoozeMin||10)===m?'selected':''}>${l}</option>`).join('')}</select></div>
     <div class="line"><button class="mini" id="stData" style="flex:1">打開紀錄資料夾</button><button class="mini" id="stQuit" style="flex:1;color:#8A2F17">結束程式</button></div>
     <button class="mini" id="stChk">檢查更新</button>
     <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>右下角工作列的圖示按右鍵也能找到選單</div>`, '');
@@ -834,6 +835,7 @@ function openSettings(){
   $('#stAuto').onchange=ev=>put('autostart', ev.target.checked);
   $('#stShut').onchange=ev=>put('shutdownCheck', ev.target.checked);
   $('#stToast').onchange=ev=>put('toast', ev.target.checked);
+  $('#stSnz').onchange=ev=>put('snoozeMin', +ev.target.value);
   $('#stLearn').onchange=async ev=>{ if (!S.learn.asked) await api('/api/learn/ack',{on:ev.target.checked}); else await put('learn', ev.target.checked); await load(); toast(ev.target.checked?'學習模式開啟了':'學習模式關掉了'); };
   $('#stLearnV').onclick=()=>openLearn();
   $('#stBgF').onclick=()=>api('/api/folder',{which:'bg'});
