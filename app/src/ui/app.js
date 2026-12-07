@@ -3,7 +3,7 @@
 /* ── 載入與事件 ── */
 async function load(){
   const r = await api('/api/state'); if (!r || !r.view) return;
-  S = r; applyLook(); render(); noticeInbox();
+  S = r; applyLook(); render();
 }
 /* ── 帳號與雲端同步 ── */
 const CS = { state:'off', pushing:false, again:false, started:false };
@@ -54,7 +54,8 @@ async function cloudStart(){
   reportHealth();
 }
 /* 回報版本、最後上線和最近的錯誤（只有錯誤訊息，不含清單內容），給管理者在「成員管理」看 */
-let healthT = null;
+let healthT = null, healthS = null;
+function healthSoon(){ clearTimeout(healthS); healthS = setTimeout(()=>reportHealth(), 60*1000); }   // 打勾後一分鐘回報一次進度
 async function reportHealth(){
   clearTimeout(healthT); healthT = setTimeout(reportHealth, 10*60*1000);
   autoBackup();
@@ -148,27 +149,6 @@ async function doLogout(){
 }
 function confirmTwice(id, text){ const b=$('#'+id); if (b.dataset.sure==='1') return true; b.dataset.sure='1'; b.textContent=text; setTimeout(()=>{ if(b){ b.dataset.sure=''; } }, 5000); return false; }
 
-/* 手機傳來的（收件匣） */
-let lastInbox = null;
-function noticeInbox(){
-  const ids = (S.inbox||[]).map(x=>x.id);
-  if (lastInbox){ const nw = (S.inbox||[]).filter(x=>!lastInbox.includes(x.id));
-    if (nw.length){ toast(`📱 手機傳來 ${nw.length} 則：${nw[0].text.slice(0,20)}`); if (window.Notification && Notification.permission!=='denied') try{ new Notification('📱 手機傳來新紀錄', { body: nw[0].text }); }catch(e){} } }
-  lastInbox = ids;
-}
-function openInbox(){
-  const list = S.inbox||[];
-  sheet('手機傳來的', list.length ? list.map(x=>`<div class="inb"><div class="hint">${esc(x.atLabel||'')}</div><div class="t">${esc(x.text)}</div>
-    <div class="acts"><button class="mini pri" data-ib="${x.id}" data-as="quick">加到便利貼</button><button class="mini" data-ib="${x.id}" data-as="task">變成任務…</button><button class="mini" data-ib="${x.id}" data-as="del" style="color:#8A2F17">刪掉</button></div></div>`).join('')
-    : '<div class="hint">都處理完了</div>', '');
-  $('#shB').querySelectorAll('[data-ib]').forEach(b=>b.onclick=async()=>{
-    const as=b.dataset.as, r=await api('/api/inbox/take',{id:b.dataset.ib, as});
-    await load();
-    if (as==='task' && r.ok){ openEditor(null); ED._qa=r.text; drawEditor(); quickFill(); return; }
-    toast(as==='quick'?'加到便利貼了':'刪掉了');
-    if ((S.inbox||[]).length) openInbox(); else closeSheet();
-  });
-}
 const PHONE_URL = 'https://lindlarcat69.github.io/dailylist/';
 function openPhone(){
   let qr=''; try{ qr = window.QR ? '' : ''; }catch(e){}
@@ -312,6 +292,12 @@ window.dl.onEvent(async e => {
   if (e.kind==='boardWant') pushBoard();
   if (e.kind==='prefsDirty') pushPrefs();
   if (e.kind==='rpc') doRpc(e);
+  if (e.kind==='news'){ if (document.body.classList.contains('collapsed')) await expand();
+    const t = x => { const d=new Date(x.at); return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
+    modal(`<div class="ct">📬 新消息（${e.items.length}）</div>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto">${e.items.map(x=>`<div class="res" style="flex-direction:column;align-items:flex-start;gap:2px"><span style="font-size:.78rem;color:var(--ink3)">${t(x)}　${esc(x.tag)}</span><b>${esc(x.name)}</b>${x.label?`<span class="hint">${esc(x.label)}</span>`:''}</div>`).join('')}</div>
+      <button class="btn pri" id="nwOk" style="flex:none">都知道了</button>`);
+    $('#nwOk').onclick=closeModal; }
   if (e.kind==='asgStatus' && window.Cloud && Cloud.current()) Cloud.setAsgStatus(e.id, e.occ, e.s).catch(err=>console.warn(err));
   if (e.kind==='updating'){ if (document.body.classList.contains('collapsed')) await expand();
     modal(`<div class="ct">⬇ 正在更新到 v${esc(e.version)}</div><div class="cs">下載好會自動重新打開，大約一分鐘，不用做任何事</div>
@@ -322,7 +308,7 @@ window.dl.onEvent(async e => {
   if (e.kind==='update') toast(`新版本 ${e.version} 已經下載好了，下次打開清單會自動更新（也可以到齒輪按「立刻更新」）`);
   if (e.kind==='swipe'){ await expand(); openSwipe(e); }
   if (e.kind==='remind'){ await expand(); openRemind(e.task); load(); }
-  if (e.kind==='refresh') load();
+  if (e.kind==='refresh'){ load(); healthSoon(); }
   if (e.kind==='newday'){ await load(); checkPromote(); }
   if (e.kind==='expand') expand();
   if (e.kind==='collapse') collapse();
@@ -345,3 +331,25 @@ window.dl.onEvent(async e => {
   }
   setInterval(()=>{ if (!$('#sheet').classList.contains('on')) load(); }, 60000);
 })();
+
+/* ── 📊 團隊進度（管理者）：每個人今天做了幾件、哪些過了時間還沒做 ── */
+async function openTeamBoard(){
+  sheet('📊 團隊進度', '<div id="tbBody" style="display:flex;flex-direction:column;gap:8px"><div class="hint">讀取中…</div></div>', '');
+  let list=[], hl={};
+  try { [list, hl] = await Promise.all([Cloud.listMembers(), Cloud.listHealth()]); } catch(e){ $('#tbBody').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
+  const td = todayStr(), act = list.filter(m=>m.active!==false);
+  const row = m => { const h = hl[m.uid]||{}, t = h.pc && h.pc.today, fresh = t && t.date===td;
+    if (!fresh) return `<div class="tbr off"><b>${esc(m.name)}</b><span class="hint">${h.pc?`今天還沒打開電腦版${h.pc.at?'（最後上線 '+agoText(h.pc.at)+'）':''}`:'還沒有回報（要更新到 4.14 以後）'}</span></div>`;
+    const p = t.total ? Math.round(t.done/t.total*100) : 100;
+    return `<div class="tbr ${t.late.length?'late':''}"><div class="tbh"><b>${esc(m.name)}</b><span>${t.done}／${t.total}</span><span class="hint">${agoText(h.pc.at)}</span></div>
+      <div class="bar"><i style="width:${p}%"></i></div>
+      ${t.late.length?`<div class="tbl">⚠ 過了時間還沒做：${t.late.map(esc).join('、')}</div>`:''}
+      ${t.left.length?`<details><summary class="hint">還沒做 ${t.left.length} 件</summary><div class="hint">${t.left.map(esc).join('、')}</div></details>`:''}</div>`; };
+  const sites = [...new Set(act.map(m=>m.site||'其他'))];
+  $('#tbBody').innerHTML = `<div class="hint">每個人電腦上「今天」那一區的進度，打勾後大約一分鐘會更新。只看得到件數和事情的名字，看不到備註和檔案。</div>
+    ${sites.map(st=>`<span class="lab" style="margin:6px 0 0">${esc(st)}</span>${act.filter(m=>(m.site||'其他')===st).map(row).join('')}`).join('')}
+    <button class="mini" id="tbAsg">👤 我指派出去的，誰做了沒</button>
+    <button class="mini" id="tbRe">重新整理</button>`;
+  $('#tbAsg').onclick=()=>{ closeSheet(); setTimeout(openAssign, 350); };
+  $('#tbRe').onclick=()=>openTeamBoard();
+}

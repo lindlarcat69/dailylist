@@ -199,6 +199,16 @@ function item(t, occ, extra = {}) {
     snooze: D.snooze[t.id] || '', forDate: t.forDate || '', skipped: has('skipped', t.id, occ), carriedTo: has('moved', t.id, occ),
     due: t.due || '', overdue: has('overdue', t.id, occ) && !has('done', t.id, occ), asg: !!t.asg, from: t.asg ? (t.fromName || '') : '', self: !!t.self }, extra);
 }
+/** 今天的進度（給管理者的「團隊進度」）：完成幾件、還有哪些過了時間沒做 */
+function todaySummary() {
+  const v = buildView(), now = nowHM(), late = [], left = [];
+  const todo = v.sections.flatMap(sc => sc.items.filter(i => !i.skipped && !i.done && (sc.key === 'quick' || sc.key === 'daily' || (sc.key === 'week' && i.isToday) || (sc.key === 'deadline' && i.left <= 0))).map(i => ({ ...i, sec: sc.key })));
+  for (const i of todo) {
+    if (i.sec === 'quick') continue;
+    if (i.overdue || (i.due && now > i.due) || (i.sec === 'deadline' && i.left < 0)) late.push(i.name + (i.from ? `（${i.from} 指派）` : '')); else left.push(i.name);
+  }
+  return { date: v.today, done: v.progress[0], total: v.progress[1], late: late.slice(0, 12), left: left.slice(0, 12) };
+}
 function buildView() {
   const d = today(), mon = addDays(d, -wd(d));
   const daily = [], deadline = [], week = [], quick = [], later = [];
@@ -670,8 +680,15 @@ function notify(title, body) {
   n.on('click', () => showWindow()); n.show();
 }
 // 指派相關的回報：用右下角的小卡片（Windows 通知常被專注模式藏起來，卡片一定看得到）
+/* 通知類（某某完成了、有人指派給你、手機記了一筆…）：同時有好幾則就合成一張「N 則新消息」，不洗版 */
 function infoCard(tag, name, label) {
-  showAlarm({ key: 'info|' + Date.now() + Math.random().toString(36).slice(2, 6), id: '__info', occ: d2s(today()), phase: 'info', tag, name, label: label || '', note: '', remind: '', due: '', action: false });
+  const it = { at: Date.now(), tag, name, label: label || '' }, key = 'info|news', cur = ALARMS.get(key);
+  const items = [it, ...((cur && cur.items) || [])].slice(0, 30);
+  const short = x => `${String(x.tag).replace(/^\S+\s*/, '')}・${x.name}`;
+  const card = items.length === 1
+    ? { tag, name, label: label || '' }
+    : { tag: `📬 ${items.length} 則新消息`, name: `${tag.replace(/：$/, '')}：${name}`, label: '還有：' + items.slice(1, 4).map(short).join('、') + (items.length > 4 ? ` 等 ${items.length - 1} 則` : '') };
+  showAlarm({ key, id: '__info', occ: d2s(today()), phase: 'info', ...card, items, note: '', remind: '', due: '', action: false });
 }
 function buildAsg() {
   const c = D.asgCache || {}, uid = D.cloud && D.cloud.uid;
@@ -869,6 +886,17 @@ function mergeRemote(r) {
   for (const k of ['doneAt', 'reminded', 'promoteAsked', 'snooze']) D[k] = { ...(r[k] || {}), ...(D[k] || {}) };
   const ib = new Map(); for (const x of [...(r.inbox || []), ...(D.inbox || [])]) if (!del[x.id]) ib.set(x.id, x);
   D.inbox = [...ib.values()];
+}
+/** 舊版手機傳來、還在收件匣的 → 直接變成臨時便利貼（信封已經拿掉了） */
+function absorbInbox() {
+  const ib = D.inbox || []; if (!ib.length) return;
+  for (const x of ib) {
+    const r = AI.ruleParse(x.text, today());
+    const t = mkTask(x.text, 'once', { date: d2s(today()), quick: true, days: [], remind: r.remind || '', note: (x.atLabel || '') });
+    t.mtime = Date.now(); D.tasks.push(t); D.deleted[x.id] = Date.now();
+    infoCard('📱 手機記了一筆', x.text, '放在臨時便利貼');
+  }
+  D.inbox = []; save(); markDirty();
 }
 function applyRemote(r, mode, dedupe) {
   applying = true;
@@ -1219,17 +1247,25 @@ const API = {
   'ai/openPage'() { shell.openExternal(AISTUDIO_URL); return { ok: true }; },
   'ai/guideClose'() { if (guideWin) guideWin.close(); return { ok: true }; },
   seen(b) { S().seenVersion = b.v || VERSION; applying = true; try { save(); } finally { applying = false; } return { ok: true }; },
-  'inbox/take'(b) {   // 收件匣：手機傳來的一則 → 變成便利貼 / 刪掉
-    const x = (D.inbox || []).find(i => i.id === b.id); if (!x) return { ok: false };
-    D.inbox = D.inbox.filter(i => i.id !== b.id); D.deleted[b.id] = Date.now();
-    if (b.as === 'quick') {
-      const r = AI.ruleParse(x.text, today());
-      const t = mkTask(x.text, 'once', { date: d2s(today()), quick: true, days: [], remind: r.remind || '', note: x.atLabel || '' });
-      t.mtime = Date.now(); D.tasks.push(t);
-    }
-    save(); return { ok: true, text: x.text };
-  },
   'asg/sync'(b) { return asgSync(b); },
+  /* 🏖 請假交接：那幾天自己清單上要做的事（給代理人） */
+  'leave/preview'(b) {
+    const a = s2d(b.from), z = s2d(b.to || b.from); if (!a || !z) return { items: [] };
+    const out = [];
+    for (let d = a; d <= z && out.length < 200; d = addDays(d, 1)) {
+      const ds = d2s(d);
+      for (const t of D.tasks) {
+        if (t.quick || !isDue(t, d) || has('done', t.id, ds) || has('skipped', t.id, ds)) continue;
+        out.push({ id: t.id, occ: ds, date: mdw(d), name: t.name, note: t.note || '', remind: t.remind || '', due: t.due || '', freq: freqLabel(t) });
+      }
+    }
+    return { items: out };
+  },
+  'leave/handoff'(b) {   // 交出去的那幾件：自己清單上那天就不出現、不提醒
+    for (const x of b.items || []) { mark('skipped', x.id, x.occ, true); }
+    D.leaves = [{ at: new Date().toISOString(), from: b.from, to: b.to, toName: b.toName || '', n: (b.items || []).length }, ...(D.leaves || [])].slice(0, 20);
+    save(); markDirty(); send({ kind: 'refresh' }); return { ok: true };
+  },
   // 全部任務：每一件設過的事，和下一次是哪天
   'tasks/all'() {
     const d = today(), ds = d2s(d), out = [];
@@ -1300,7 +1336,9 @@ const API = {
       if (b.act === 'done') shell.openExternal(PORTABLE ? ZIP_URL : UPD_URL); else updLater = Date.now() + 4 * 3600 * 1000;
       dropAlarm(b.key); return { ok: true };
     }
-    if (card.phase === 'info') { if (b.act === 'open' || b.act === 'snooze') showWindow(); dropAlarm(b.key); return { ok: true }; }
+    if (card.phase === 'info') {
+      if (b.act === 'open' || b.act === 'snooze') { showWindow(); if ((card.items || []).length > 1) setTimeout(() => send({ kind: 'news', items: card.items }), 400); }
+      dropAlarm(b.key); return { ok: true }; }
     if (card.phase === 'stock') {
       // 右滑：那批用完了；左滑：還有（到期當天再問一次）
       if (b.act === 'open') { openBoard(); return { ok: true }; }
@@ -1362,7 +1400,14 @@ const API = {
     applying = true; try { save(); } finally { applying = false; }
     return { ok: true };
   },
-  'cloud/apply'(b) { return applyRemote(b.data || {}, b.mode, b.dedupe); },
+  'cloud/apply'(b) {
+    const before = new Set(D.tasks.map(t => t.id));
+    const r = applyRemote(b.data || {}, b.mode, b.dedupe);
+    absorbInbox();
+    // 手機記的一筆（4.14 起直接變成臨時便利貼）→ 右下角告訴你一聲
+    if (before.size) for (const t of D.tasks) if (!before.has(t.id) && t.quick && /從手機記的$/.test(t.note || '')) infoCard('📱 手機記了一筆', t.name, '放在臨時便利貼');
+    return r;
+  },
   'cloud/backup'() {
     try { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, `before-cloud-${Date.now()}.json`), JSON.stringify(D, null, 1), 'utf8'); } catch (e) { logError('備份失敗：' + e); }
@@ -1398,7 +1443,7 @@ const API = {
     return { ok: true };
   },
   'backup/folder'() { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
-  'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}` }, errs: ERRQ.slice().reverse() }; },
+  'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}`, today: todaySummary() }, errs: ERRQ.slice().reverse() }; },
   'health/ack'(b) { ERRQ.splice(0, Math.min(+b.n || 0, ERRQ.length)); return { ok: true }; },
   'cloud/touch'() { const n = Date.now(); for (const t of D.tasks) t.mtime = n; D.cloud.dirty = true; return { ok: true }; },
   'update/install'() {

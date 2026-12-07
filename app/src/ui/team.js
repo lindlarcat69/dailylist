@@ -113,3 +113,43 @@ async function openLearn(){
 }
 $('#lrn').onclick=()=>openLearn();
 
+
+/* ── 🏖 請假交接：把請假那幾天自己清單上的事，寄給代理人（不常用，收在 齒輪 › 其他） ── */
+const LV = { from:'', to:'', items:[], pick:new Set(), who:'' };
+async function openLeave(){
+  if (!(window.Cloud && Cloud.current())) return toast('要先登入才能交接給別人', true);
+  const t = new Date(); t.setDate(t.getDate()+1);
+  LV.from = LV.to = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;   // 預設明天
+  LV.who = ''; await leavePreview(); drawLeave();
+}
+async function leavePreview(){
+  const r = await api('/api/leave/preview', { from: LV.from, to: LV.to < LV.from ? LV.from : LV.to });
+  LV.items = r.items || []; LV.pick = new Set(LV.items.map((x,i)=>i));
+}
+async function drawLeave(){
+  const me = Cloud.current(), ms = (await loadMembers()).filter(m=>m.uid!==me.uid && m.active!==false);
+  const byDate = {}; LV.items.forEach((x,i)=>{ (byDate[x.date] = byDate[x.date]||[]).push([x,i]); });
+  sheet('🏖 請假交接', `
+    <div class="hint">請假的時候，把那幾天清單上要做的事寄給代理人。對方清單上會出現，標著「代 ${esc(me.name)}」，做完你會收到通知。你自己的清單那幾天就不會再提醒這幾件。</div>
+    <div class="line"><label class="lab" style="flex:1">從哪天<input class="inp" type="date" id="lvA" value="${LV.from}"></label><label class="lab" style="flex:1">到哪天<input class="inp" type="date" id="lvZ" value="${LV.to}"></label></div>
+    <span class="lab">要交出去的（${LV.pick.size}／${LV.items.length}）</span>
+    ${LV.items.length ? Object.entries(byDate).map(([d,arr])=>`<div class="hint" style="margin-top:4px"><b>${esc(d)}</b></div>${arr.map(([x,i])=>`<label class="cb lvi"><input type="checkbox" data-lv="${i}" ${LV.pick.has(i)?'checked':''}> <span>${esc(x.name)}<small>${esc(x.freq)}${x.remind?'・'+esc(x.remind==='day'?'當天提醒':x.remind+' 提醒'):''}${x.due?'・'+esc(x.due)+' 前':''}</small></span></label>`).join('')}`).join('') : '<div class="hint">這幾天清單上沒有要做的事</div>'}
+    <span class="lab">交給誰（代理人）</span>
+    <div class="chips">${ms.map(m=>`<button class="chip ${LV.who===m.uid?'on':''}" data-lw="${m.uid}">${esc(m.name)}<small style="opacity:.6"> ${esc(m.site||'')}</small></button>`).join('') || '<span class="hint">沒有其他成員</span>'}</div>
+    <button class="btn pri" id="lvGo" style="flex:none;height:46px" ${LV.pick.size&&LV.who?'':'disabled'}>寄出 ${LV.pick.size} 件給代理人</button>
+    <div class="hint">寄出去之後，想收回可以按清單上方的人像（我指派的），把那件收回。</div>`, '');
+  const re = async () => { LV.from = $('#lvA').value; LV.to = $('#lvZ').value || LV.from; if (LV.to < LV.from) LV.to = LV.from; await leavePreview(); drawLeave(); };
+  $('#lvA').onchange = re; $('#lvZ').onchange = re;
+  document.querySelectorAll('[data-lv]').forEach(c=>c.onchange=()=>{ const i=+c.dataset.lv; c.checked?LV.pick.add(i):LV.pick.delete(i); drawLeave(); });
+  document.querySelectorAll('[data-lw]').forEach(b=>b.onclick=()=>{ LV.who = LV.who===b.dataset.lw ? '' : b.dataset.lw; drawLeave(); });
+  $('#lvGo').onclick = async () => {
+    const who = ms.find(m=>m.uid===LV.who); if (!who) return;
+    const pick = LV.items.filter((x,i)=>LV.pick.has(i)), b = $('#lvGo'); b.disabled = true; b.textContent = '寄出中…';
+    try {
+      for (const x of pick) await Cloud.assign({ name: x.name, freq: 'once', date: x.occ, days: [], due: x.due, remind: x.remind, created: todayStr(),
+        note: `代 ${me.name} 的工作（請假）${x.note ? '：' + x.note : ''}`, leaveOf: me.name }, [who.uid], { [who.uid]: who.name });
+      await api('/api/leave/handoff', { items: pick.map(x=>({ id:x.id, occ:x.occ })), from: LV.from, to: LV.to, toName: who.name });
+      closeSheet(); await load(); toast(`已經把 ${pick.length} 件交給 ${who.name}，好好休息 🏖`);
+    } catch(e){ b.disabled = false; b.textContent = '再試一次'; toast('沒寄出去：'+e.message, true); }
+  };
+}

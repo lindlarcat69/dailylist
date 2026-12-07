@@ -147,7 +147,6 @@ function render() {
   if (!me) return;
   if (PAGE === 'stock') return renderStock();
   const v = todayItems(U || {});
-  const inbox = (U && U.inbox) || [];
   const left = v.today.filter(i => !i.done).length + v.quick.filter(i => !i.done).length;
   $('#app').innerHTML = `
     <header>
@@ -156,16 +155,14 @@ function render() {
     </header>
     ${navHtml()}
     <section class="add">
-      <textarea id="adT" rows="2" placeholder="${SEND.to.length ? `要請 ${esc(SEND.to.map(u => SEND.names[u]).join('、'))} 做什麼？` : '突然想到的事，記在這裡…（會送到電腦）'}">${esc(SEND.text)}</textarea>
-      <button class="pri" id="adGo">${SEND.to.length ? '寄出' : '送出'}</button>
+      <textarea id="adT" rows="2" placeholder="${SEND.to.length ? `要請 ${esc(SEND.to.map(u => SEND.names[u]).join('、'))} 做什麼？` : '突然想到的事，記在這裡…（會變成臨時便利貼）'}">${esc(SEND.text)}</textarea>
+      <button class="pri" id="adGo">${SEND.to.length ? '寄出' : '記下'}</button>
     </section>
     <div class="to">寄給：<button class="tob ${SEND.to.length ? '' : 'on'}" id="toMe">我自己</button><button class="tob ${SEND.to.length ? 'on' : ''}" id="toPick">${SEND.to.length ? `👥 ${esc(SEND.to.map(u => SEND.names[u]).join('、'))}` : '👥 其他人…'}</button></div>
     ${SEND.to.length ? `<div class="toopt"><label>哪天要做<input type="date" id="toD" value="${SEND.date || d2s(today())}"></label>
       <label>幾點前（選填）<select id="toDue"><option value="">不設定</option>${Array.from({ length: 17 }, (_, i) => i + 6).map(h => `<option value="${pad(h)}:00" ${SEND.due === pad(h) + ':00' ? 'selected' : ''}>${h < 12 ? '上午 ' + h : h === 12 ? '中午 12' : '下午 ' + (h - 12)} 點</option>`).join('')}</select></label></div>
       <p class="muted pad" style="margin:4px 0 0;font-size:.8rem">會出現在對方的清單上（電腦和手機都會），對方打勾你會看到；設了時間，過了還沒做你們都會收到通知。</p>` : ''}
     ${sentHtml()}
-    ${inbox.length ? `<h2>📨 已送出，等電腦確認（${inbox.length}）</h2>
-      ${inbox.map(x => `<div class="row inbox"><div class="tx">${esc(x.text)}<small>${esc(x.atLabel || '')}</small></div><button class="ghost sm" data-del="${x.id}">撤回</button></div>`).join('')}` : ''}
     <h2>📝 臨時便利貼</h2>
     ${v.quick.length ? v.quick.map(rowHtml).join('') : '<p class="muted pad">沒有便利貼</p>'}
     <h2>今天要做</h2>
@@ -334,13 +331,15 @@ async function mutate(fn) {
     tx.set(ref, d);
   });
 }
+/* 記一筆：直接變成臨時便利貼（電腦、手機都看得到，不用再到電腦確認） */
 async function addInbox() {
   const t = $('#adT').value.trim(); if (!t) return;
-  const n = new Date();
-  const item = { id: newId(), text: t.slice(0, 300), at: n.toISOString(), atLabel: `${n.getMonth() + 1}/${n.getDate()} ${pad(n.getHours())}:${pad(n.getMinutes())} 從手機`, from: 'phone' };
+  const n = new Date(), ds = d2s(today());
+  const task = { id: newId(), name: t.slice(0, 300), note: `${n.getMonth() + 1}/${n.getDate()} ${pad(n.getHours())}:${pad(n.getMinutes())} 從手機記的`, freq: 'once', date: ds, quick: true, days: [],
+    monthday: 1, remind: '', created: ds, mtime: Date.now(), action: { mode: 'none', path: '', pattern: '', folder: '', filter: '*', askDate: false } };
   $('#adGo').disabled = true;
-  try { await mutate(d => { d.inbox = [...(d.inbox || []), item]; }); $('#adT').value = ''; toast('已送出，電腦會跳出來讓你確認'); }
-  catch (e) { toast('沒送出去：' + (e.code || e.message), true); }
+  try { await mutate(d => { d.tasks = [...(d.tasks || []), task]; }); $('#adT').value = ''; toast('記好了，放在臨時便利貼'); }
+  catch (e) { toast('沒存到：' + (e.code || e.message), true); }
   $('#adGo').disabled = false;
 }
 async function loadMembers() {

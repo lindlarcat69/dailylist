@@ -22,8 +22,6 @@ function render(){
   $('#lrn').classList.toggle('on', !!(S.learn && S.learn.on)); $('#syncL').textContent = syncLabel();
   $('#barI').style.width = tn ? (dn/tn*100)+'%' : '0';
   $('#tabN').textContent = Math.max(tn-dn,0);
-  const nIn = (S.inbox||[]).length; $('#bInbox').style.display = nIn ? '' : 'none'; $('#inboxN').textContent = nIn;
-  $('#tab').classList.toggle('has-inbox', nIn>0);
   const lateN = (S.sent||[]).filter(a=>a.people.some(p=>p.state==='late')).length;
   $('#bAsg').style.display = (S.cloud && S.cloud.uid && window.Cloud) ? '' : 'none';
   $('#bNote').style.display = (S.cloud && S.cloud.uid && window.Cloud) ? '' : 'none';
@@ -90,7 +88,7 @@ $('#list').addEventListener('click', async e => {
   if (a==='done'){
     const on = !t.classList.contains('done');
     t.classList.toggle('done', on);
-    await api('/api/done',{id, occ, done:on});
+    await api('/api/done',{id, occ, done:on}); healthSoon();
     if (on) toast('完成：'+it.name);
     setTimeout(load, 380);
   }

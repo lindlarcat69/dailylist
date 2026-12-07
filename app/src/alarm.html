@@ -62,7 +62,8 @@ let list = [], busy = false, snoozeMin = 10;
 const SNZ = [[5,'5 分'],[10,'10 分'],[15,'15 分'],[30,'30 分'],[60,'1 小時'],[120,'2 小時']];
 function label(c){
   if (c.phase==='updfail') return { tag:'⚠ 自動更新沒成功', l:'晚點再說', r:'下載安裝', sl:'晚點', sr:'下載', sub:esc(c.label||''), hint:'往右滑：打開下載網址　往左滑：4 小時後再提醒' };
-  if (c.phase==='info') return { tag:esc(c.tag||''), l:'打開清單', r:'知道了', sl:'打開', sr:'知道了', sub:esc(c.label||''), hint:'往右滑：知道了　往左滑：打開清單看看' };
+  if (c.phase==='info') { const many = (c.items||[]).length > 1;
+    return { tag:esc(c.tag||''), l:many?'全部看':'打開清單', r:'知道了', sl:many?'全部看':'打開', sr:'知道了', sub:esc(c.label||''), hint: many ? '往右滑：都知道了　往左滑：一則一則看' : '往右滑：知道了　往左滑：打開清單看看' }; }
   if (c.phase==='stock') return { tag:`📦 ${c.stage===2?'已到期':'快到期'}・${esc(c.site||'')}`, l:'還有', r:'用完了', sl:'還有', sr:'用完了', sub:esc(c.label||''),
     hint: c.stage===2 ? '往右滑：這批用完了（清掉）　往左滑：還有（不再提醒，卡片標紅色）' : '往右滑：這批用完了（清掉）　往左滑：還有（到期當天再問一次）' };
   if (c.phase==='update') return { tag:'⬆ 有新版本', l:'等一下', r:'現在更新', sl:'等一下', sr:'更新', hint:'往右滑：現在更新，幾秒後自動重開　往左滑：1 小時後再問。還有東西沒存，先選等一下' };
