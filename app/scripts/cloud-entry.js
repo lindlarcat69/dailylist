@@ -9,6 +9,7 @@ import {
   writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath, runTransaction,
 } from 'firebase/firestore';
 import * as SL from './stocklib.js';
+const planTried = new Set();
 
 const CONFIG = {
   apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
@@ -267,8 +268,12 @@ const Cloud = {
     const ref = doc(db, 'stock', id);
     await runTransaction(db, async tx => {
       const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      let bs = cur.data().batches || [];
+      let bs = cur.data().batches || [], plans = cur.data().plans || [], plog = cur.data().plog || [];
       const today = a.today;
+      if (op === 'plan') { plans = [...plans, { id: SL.bid(), date: a.p.date, qty: Math.max(0, +a.p.qty || 0), note: a.p.note || '', by: me.name || '' }]; tx.update(ref, { plans, updated: new Date().toISOString() }); return; }
+      if (op === 'unplan') { plans = plans.filter(p => p.id !== a.pid); tx.update(ref, { plans, updated: new Date().toISOString() }); return; }
+      if (op === 'applyPlans') { const r = SL.applyPlans(bs, plans, plog, today, me.name || ''); if (!r.done.length) return;
+        tx.update(ref, { batches: r.batches, plans: r.plans, plog: r.log, updated: new Date().toISOString() }); return; }
       if (op === 'adjust') bs = SL.adjust(bs, a.delta, today);
       else if (op === 'set') bs = SL.setTotal(bs, a.n, today);
       else if (op === 'add') bs = SL.addBatch(bs, a.b);
@@ -277,6 +282,16 @@ const Cloud = {
       else if (op === 'editBatch') bs = bs.map(b => b.id === a.bid ? { ...b, ...a.patch, qty: Math.max(0, +a.patch.qty || 0) } : b).filter(b => b.qty > 0);
       tx.update(ref, { batches: bs, updated: new Date().toISOString() });
     });
+  },
+  /** 到了預計扣除的日子就自動扣（交易保證只扣一次，誰先看到誰扣） */
+  autoPlans(list) {
+    const d = new Date(), td = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    for (const it of list || []) {
+      if (it.deleted || !SL.duePlans(it, td).length) continue;
+      const k = it.id + '|' + td + '|' + (it.plans || []).map(p => p.id).join(',');
+      if (planTried.has(k)) continue; planTried.add(k);
+      Cloud.stockOp(it.id, 'applyPlans', { today: td }).catch(e => console.warn('預計扣除：', e));
+    }
   },
   async stockTrash(id, on) { await updateDoc(doc(db, 'stock', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() }); },
   async stockPurge(id) { await deleteDoc(doc(db, 'stock', id)); },

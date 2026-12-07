@@ -199,17 +199,31 @@ const mdhm = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMo
 function watchStock() {
   if (unsubStk) { unsubStk(); unsubStk = null; }
   const col = collection(db, 'stock'), plain = d => ({ id: d.id, ...d.data() });
-  const done = list => { STK = list; if (PAGE === 'stock') render(); };
+  const done = list => { STK = list; autoPlans(list); if (PAGE === 'stock') render(); };
   if (me.role === 'admin') { unsubStk = onSnapshot(col, s => done(s.docs.map(plain)), () => {}); return; }
   const vs = mySites(), parts = {};
   const us = vs.map(v => onSnapshot(query(col, where('site', '==', v)), s => { parts[v] = s.docs.map(plain); if (vs.every(x => parts[x])) done(vs.flatMap(x => parts[x])); }, () => {}));
   unsubStk = () => us.forEach(u => u());
 }
-async function stockOp(id, op, a) {
+const planTried = new Set();
+function autoPlans(list) {
+  const td = d2s(today());
+  for (const it of list || []) {
+    if (it.deleted || !SL.duePlans(it, td).length) continue;
+    const k = it.id + '|' + td + '|' + (it.plans || []).map(p => p.id).join(','); if (planTried.has(k)) continue; planTried.add(k);
+    stockOp(it.id, 'applyPlans', {}, true);
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && STK) autoPlans(STK); });
+async function stockOp(id, op, a, quiet) {
   try {
     await runTransaction(db, async tx => {
       const ref = doc(db, 'stock', id), cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      let bs = cur.data().batches || []; const td = d2s(today());
+      let bs = cur.data().batches || []; const td = d2s(today()), now = new Date().toISOString();
+      if (op === 'plan') { tx.update(ref, { plans: [...(cur.data().plans || []), { id: SL.bid(), date: a.p.date, qty: Math.max(0, +a.p.qty || 0), note: a.p.note || '', by: me.name || '' }], updated: now }); return; }
+      if (op === 'unplan') { tx.update(ref, { plans: (cur.data().plans || []).filter(p => p.id !== a.pid), updated: now }); return; }
+      if (op === 'applyPlans') { const r = SL.applyPlans(bs, cur.data().plans || [], cur.data().plog || [], td, me.name || ''); if (!r.done.length) return;
+        tx.update(ref, { batches: r.batches, plans: r.plans, plog: r.log, updated: now }); return; }
       if (op === 'adjust') bs = SL.adjust(bs, a.delta, td);
       else if (op === 'set') bs = SL.setTotal(bs, a.n, td);
       else if (op === 'add') bs = SL.addBatch(bs, a.b);
@@ -217,7 +231,7 @@ async function stockOp(id, op, a) {
       tx.update(ref, { batches: bs, updated: new Date().toISOString() });
     });
     return true;
-  } catch (e) { toast('沒存到：' + (e.code || e.message), true); return false; }
+  } catch (e) { if (!quiet) toast('沒存到：' + (e.code || e.message), true); return false; }
 }
 function renderStock() {
   if (!SK.site || !stkSites().includes(SK.site)) SK.site = me.site || stkSites()[0];
@@ -251,7 +265,8 @@ function renderStock() {
 function stkRow(it) {
   const t = SL.total(it), w = SL.expWarn(it, d2s(today()));
   return `<div class="row stk z-${it.zone}"><div class="tx" data-so="${it.id}"><span class="nm"><b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
-      ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit || '')}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}</div>
+      ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit || '')}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}
+      ${(pl => pl ? `<small style="color:${pl.after < 0 ? '#B23A1C' : '#3A5A8C'}">⏳ ${mdS(pl.first.date)} 預計 -${pl.first.qty}${esc(it.unit || '')}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</small>` : '')(SL.planLine(it))}</div>
     <button class="qb" data-sd="-1" data-id="${it.id}">－</button><button class="qn ${t <= 0 ? 'zero' : ''}" data-sq="${it.id}">${t}<small>${esc(it.unit || '')}</small></button><button class="qb" data-sd="1" data-id="${it.id}">＋</button></div>`;
 }
 function stockSheet(it) {
@@ -269,6 +284,13 @@ function stockSheet(it) {
     <div class="muted" style="font-size:.85rem;margin-top:8px">＋ 進貨</div>
     <div class="form3"><label>數量<input id="siQ" type="number" inputmode="decimal" placeholder="3"></label><label>進貨日<input id="siI" type="date" value="${td}"></label><label>效期（可不填）<input id="siE" type="date"></label></div>
     <button class="pri big" id="siGo">進貨</button>
+    <div class="muted" style="font-size:.85rem;margin-top:12px">⏳ 預計扣除（到那天自動從最早那批扣）</div>
+    ${SL.planSort(it.plans).map(p => `<div class="row" style="background:#fff;margin:0"><div class="tx"><span class="nm">${mdS(p.date)} 扣 ${p.qty}${esc(it.unit || '')}</span><small>${esc(p.note || '')}${p.by ? `・${esc(p.by)}` : ''}</small></div>
+      <button class="ghost sm" data-unplan="${p.id}">取消</button></div>`).join('') || '<p class="muted" style="margin:4px 0">還沒有</p>'}
+    ${(pl => pl ? `<p class="muted" style="margin:4px 0;${pl.after < 0 ? 'color:#B23A1C' : ''}">全部扣完會剩 ${pl.after}${esc(it.unit || '')}${pl.after < 0 ? '（不夠扣）' : ''}</p>` : '')(SL.planLine(it))}
+    <div class="form3"><label>哪一天<input id="spD" type="date" value="${d2s(new Date(today().getTime() + 864e5))}" min="${td}"></label><label>扣多少<input id="spQ" type="number" inputmode="decimal" placeholder="1"></label><label>原因<input id="spN" placeholder="可不填"></label></div>
+    <button class="pri big" id="spGo">＋ 預計扣除</button>
+    ${(it.plog || []).length ? `<p class="muted" style="font-size:.8rem">已自動扣過：${it.plog.slice(0, 5).map(l => `${mdS(l.date)} -${l.took}${esc(it.unit || '')}${l.note ? ' ' + esc(l.note) : ''}`).join('・')}</p>` : ''}
     <button class="item muted" id="siX" style="margin-top:6px">關閉</button></div>`;
   m.classList.add('on');
   m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
@@ -276,6 +298,12 @@ function stockSheet(it) {
   m.querySelectorAll('[data-used]').forEach(b => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定？'; return; }
     if (await stockOp(it.id, 'used', { bid: b.dataset.used })) { toast('那批清掉了'); m.classList.remove('on'); } });
+  m.querySelectorAll('[data-unplan]').forEach(b => b.onclick = async () => { if (await stockOp(it.id, 'unplan', { pid: b.dataset.unplan })) { toast('取消了'); m.classList.remove('on'); } });
+  $('#spGo').onclick = async () => {
+    const q = +$('#spQ').value, d = $('#spD').value; if (!d) return toast('請選哪一天', true); if (!(q > 0)) return toast('請填要扣多少', true);
+    if (d < td) return toast('不能選過去的日子', true);
+    if (await stockOp(it.id, 'plan', { p: { date: d, qty: q, note: $('#spN').value.trim() } })) { toast(`${mdS(d)} 會自動扣 ${q}${it.unit || ''}`); m.classList.remove('on'); if (d === td) stockOp(it.id, 'applyPlans', {}, true); }
+  };
   $('#siGo').onclick = async () => {
     const q = +$('#siQ').value; if (!(q > 0)) return toast('請填數量', true);
     const inD = $('#siI').value || td, exp = $('#siE').value || '';

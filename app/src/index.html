@@ -1083,11 +1083,13 @@ function startStockWatch(){
   if (!(window.Cloud && Cloud.current())) return;
   Cloud.watchStock(list => {
     STK = list;
+    Cloud.autoPlans(list);
     const cut = Date.now() - 30*864e5;
     for (const it of list) if (it.deleted && it.deletedAt && new Date(it.deletedAt).getTime() < cut) Cloud.stockPurge(it.id).catch(()=>{});
     pushBoard();
   }, err => console.warn('庫存：', err));
 }
+setInterval(() => { if (window.Cloud && Cloud.current() && STK.length) Cloud.autoPlans(STK); }, 10*60*1000);
 function openBoard(prefill){
   NT.fresh = new Set(NT.list.filter(noteChanged).map(n=>n.id));
   for (const n of NT.list) if (NT.fresh.has(n.id)) NT.seen[n.id] = n.updated;

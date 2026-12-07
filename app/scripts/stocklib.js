@@ -48,3 +48,23 @@ export function expWarn(it, today) {
   if (left > 7) return null;
   return { b, left, expired: left < 0, today: left === 0 };
 }
+
+/* ── 預計扣除：plans = [{ id, date, qty, note, by }]，到了那天自動從最早那批扣 ── */
+export const planSort = ps => (ps || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+export const duePlans = (it, today) => planSort(it.plans).filter(p => p.date && p.date <= today);
+/** 把到期的預計扣除套用掉；回傳新的 batches / plans / log（log 只留最近 20 筆） */
+export function applyPlans(batches, plans, log, today, by) {
+  let bs = batches || []; const keep = [], done = [];
+  for (const p of planSort(plans)) {
+    if (p.date && p.date <= today) { const have = total({ batches: bs }); const take = r3(Math.min(+p.qty || 0, have));
+      bs = adjust(bs, -take, today); done.push({ date: p.date, qty: +p.qty || 0, took: take, note: p.note || '', by: p.by || '', at: new Date().toISOString(), auto: by || '' }); }
+    else keep.push(p);
+  }
+  return { batches: bs, plans: keep, log: [...done.reverse(), ...(log || [])].slice(0, 20), done };
+}
+/** 卡片上那一行：最近一筆預計 + 共幾筆 */
+export function planLine(it) {
+  const ps = planSort(it.plans); if (!ps.length) return null;
+  const sum = r3(ps.reduce((s, p) => s + (+p.qty || 0), 0));
+  return { first: ps[0], n: ps.length, sum, after: r3(total(it) - sum) };
+}

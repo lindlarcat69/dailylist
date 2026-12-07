@@ -130,7 +130,8 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
   background:linear-gradient(180deg,var(--p1,#FFFDF7),var(--p2,#FBF6EA));box-shadow:0 20px 60px rgba(30,20,0,.35);animation:popin .28s var(--ease)}
 .pop.y{--p1:#FFF6B5;--p2:#FBE98A}.pop.g{--p1:#DDF5D2;--p2:#C3EBB3}.pop.b{--p1:#DCEEFD;--p2:#BFDDF6}
 .pop.p{--p1:#FFE0E8;--p2:#FBC6D3}.pop.o{--p1:#FFE6C6;--p2:#FBD29C}.pop.v{--p1:#EDE4FB;--p2:#D9CBF4}
-.pop.form{--p1:#FFFDF8;--p2:#FBF7EE;border-radius:18px}
+.pop.form{--p1:#FFFDF8;--p2:#FBF7EE;border-radius:18px;overflow-x:hidden}
+.pop.form.stkp{width:min(600px,94vw)}
 @keyframes popin{from{transform:scale(.94) rotate(-1deg);opacity:0}to{transform:none;opacity:1}}
 .pop .x{position:absolute;right:14px;top:12px;width:32px;height:32px;border-radius:10px;font-size:1.15rem}
 .pop .x:hover{background:rgba(0,0,0,.06)}
@@ -196,6 +197,17 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .sc .qv small{font-size:.72rem;font-weight:600;margin-left:3px;color:rgba(40,30,10,.65)}
 .sc .qv input{width:70px;font-size:1.2rem;font-weight:800;text-align:center;border:2px solid var(--accent);border-radius:8px;outline:none}
 .sc.zero .qv{color:#B23A1C}
+.sc .sp{font-size:.68rem;font-weight:600;color:#3A5A8C;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.sc .sp.neg{color:#B23A1C}
+.sc .qv small{white-space:nowrap}
+.pl{width:100%;border-collapse:collapse;margin-top:8px;font-size:.9rem}
+.pl td{padding:6px;border-bottom:1px dashed rgba(60,45,0,.15)}
+.pl button{height:28px;padding:0 10px;border-radius:8px;background:rgba(255,255,255,.8);border:1px solid rgba(60,45,0,.15);font-size:.8rem}
+.plrow{display:grid;grid-template-columns:minmax(0,1.2fr) 80px minmax(0,1.3fr) auto;gap:8px;align-items:end;margin-top:8px}
+.plrow label{font-size:.75rem;color:var(--ink3);display:flex;flex-direction:column;gap:3px}
+.inrow .btn,.plrow .btn{white-space:nowrap}
+.inrow .inp,.plrow .inp{min-width:0;width:100%;box-sizing:border-box}
+.plog{font-size:.8rem;color:var(--ink3);margin-top:8px;line-height:1.6}
 .sc.ghost{opacity:.35}
 .sc.fly{position:fixed;z-index:70;pointer-events:none;transform:rotate(3deg) scale(1.05);box-shadow:0 18px 30px rgba(60,40,0,.35)}
 .ph{width:168px;height:134px;border-radius:6px;border:2px dashed rgba(31,111,92,.5);background:rgba(31,111,92,.06)}
@@ -204,7 +216,7 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .bt td{padding:7px 6px;border-bottom:1px dashed rgba(60,45,0,.15)}
 .bt .red{color:#B23A1C;font-weight:700}.bt .amb{color:#9A5A00;font-weight:700}
 .bt button{height:28px;padding:0 10px;border-radius:8px;background:rgba(255,255,255,.8);border:1px solid rgba(60,45,0,.15);font-size:.8rem}
-.inrow{display:grid;grid-template-columns:110px 1fr 1fr auto;gap:8px;align-items:end;margin-top:8px}
+.inrow{display:grid;grid-template-columns:90px minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:8px}
 .inrow label{font-size:.75rem;color:var(--ink3);display:flex;flex-direction:column;gap:3px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .nimg{position:relative;height:78px;margin:2px -4px 0;border-radius:3px;overflow:hidden;background:rgba(255,255,255,.5);box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);flex:none}
@@ -582,12 +594,16 @@ const zoneColor = z => (ZONES.find(x => x[0] === z) || ZONES[0])[2];
 const zoneName = z => (ZONES.find(x => x[0] === z) || ZONES[0])[1];
 const p2 = n => String(n).padStart(2, '0');
 const todayS = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
+const tomorrowS = () => { const d = new Date(); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
 const r3 = n => Math.round(n * 1000) / 1000;
 const stkTotal = it => r3((it.batches || []).reduce((s, b) => s + (+b.qty || 0), 0));
 const dnum = s => { const [y, m, d] = String(s).split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
 const leftDays = exp => dnum(exp) - dnum(todayS());
 const mdD = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
 function expText(b){ const l = leftDays(b.exp); return l < 0 ? `已過期 ${-l} 天` : l === 0 ? '今天到期' : l === 1 ? '明天到期' : `${l} 天後到期`; }
+const planSort = ps => (ps || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+function planLine(it){ const ps = planSort(it.plans); if (!ps.length) return null; const sum = r3(ps.reduce((s, p) => s + (+p.qty || 0), 0)); return { first: ps[0], n: ps.length, sum, after: r3(stkTotal(it) - sum) }; }
+const wkD = s => '日一二三四五六'[new Date(s + 'T00:00').getDay()];
 function expWarn(it){
   const bs = (it.batches || []).filter(b => b.exp && +b.qty > 0).sort((a, b) => a.exp.localeCompare(b.exp));
   if (!bs.length) return null; const b = bs[0], l = leftDays(b.exp);
@@ -604,6 +620,7 @@ function stockCard(it){
     <div class="ss">${esc(it.spec || '')}</div>
     ${w ? `<div class="sw ${w.l <= 0 ? 'red' : ''}">⚠ ${mdD(w.b.exp)} ${w.l < 0 ? '已過期' : w.l === 0 ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit||'')}</div>` : '<div class="sw"></div>'}
     <div class="sq"><button data-d="-1" title="用掉 1（先扣最早那批）">－</button><span class="qv" title="點一下直接改數量（盤點）">${t}<small>${esc(it.unit || '')}</small></span><button data-d="1" title="加 1">＋</button></div>
+    ${(pl => pl ? `<div class="sp ${pl.after < 0 ? 'neg' : ''}" title="${esc(planSort(it.plans).map(p => `${mdD(p.date)} -${p.qty}${it.unit || ''}${p.note ? ' ' + p.note : ''}`).join('\n'))}">⏳ ${mdD(pl.first.date)} 預計 -${pl.first.qty}${esc(it.unit || '')}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</div>` : '')(planLine(it))}
   </div>`;
 }
 function drawStock(){
@@ -678,7 +695,7 @@ $('#stk').addEventListener('pointerdown', e => {
 // 點開品項：每一批的進貨日、數量、效期，進貨、用完
 function openStock(it, keep){
   ui.stkOpen = it.id;
-  const keepVals = keep && $('#siQ') ? { q: $('#siQ').value, i: $('#siI').value, e: $('#siE').value } : null;
+  const keepVals = keep && $('#siQ') ? { q: $('#siQ').value, i: $('#siI').value, e: $('#siE').value, pd: $('#spD').value, pq: $('#spQ').value, pn: $('#spN').value } : null;
   const bs = (it.batches || []).slice().sort((a, b) => (a.in || '').localeCompare(b.in || ''));
   pop(`<button class="x">✕</button>
     <div class="meta"><span>📦 ${esc(it.site)}・${zoneName(it.zone)}</span><span style="margin-left:auto">最後修改 ${mdhm(it.updated)}</span></div>
@@ -693,11 +710,30 @@ function openStock(it, keep){
         <label>效期（可不填）<input class="inp" id="siE" type="date"></label>
         <button class="btn pri" id="siGo" style="height:40px">＋ 進貨</button></div>
       <div class="meta" style="margin-top:6px">有填效期的，到期前 7 天會提醒據點的所有人。</div></div>
+    <div class="sec"><b>⏳ 預計扣除（到了那天會自動從最早那批扣掉）</b>
+      ${(it.plans || []).length ? `<table class="pl">${planSort(it.plans).map(p => `<tr><td style="white-space:nowrap">${mdD(p.date)}（${wkD(p.date)}）</td><td style="white-space:nowrap;font-weight:700">-${p.qty} ${esc(it.unit || '')}</td><td>${esc(p.note || '')}${p.by ? `<span style="color:var(--ink3);font-size:.78rem"> ・${esc(p.by)}</span>` : ''}</td><td style="text-align:right"><button data-unplan="${p.id}">取消</button></td></tr>`).join('')}</table>
+        ${(pl => `<div class="meta" style="margin-top:6px;${pl.after < 0 ? 'color:#B23A1C;font-weight:700' : ''}">全部扣完會剩 ${pl.after} ${esc(it.unit || '')}${pl.after < 0 ? '（不夠扣，記得進貨）' : ''}</div>`)(planLine(it))}` : '<div class="meta" style="margin-top:6px">還沒有預計要扣的</div>'}
+      <div class="plrow"><label>哪一天<input class="inp" id="spD" type="date" value="${tomorrowS()}" min="${todayS()}"></label>
+        <label>扣多少<input class="inp" id="spQ" type="number" step="any" min="0" placeholder="例如 1"></label>
+        <label>原因（可不填）<input class="inp" id="spN" placeholder="例如：午餐要用"></label>
+        <button class="btn pri" id="spGo" style="height:40px">＋ 預計</button></div>
+      ${(it.plog || []).length ? `<div class="plog">已自動扣過：${it.plog.slice(0, 5).map(l => `${mdD(l.date)} -${l.took}${esc(it.unit || '')}${l.note ? ' ' + esc(l.note) : ''}${l.took < l.qty ? `（原本要扣 ${l.qty}，不夠）` : ''}`).join('・')}</div>` : ''}</div>
     <div class="sec"><b>品項資料</b>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">品名<input class="inp" id="seN" value="${esc(it.name)}"></label><label class="lab" style="margin:0">規格（可不填）<input class="inp" id="seS" value="${esc(it.spec || '')}" placeholder="例如 1kg/包"></label></div>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">單位（自己打）<input class="inp" id="seU" value="${esc(it.unit || '')}" placeholder="包、箱、kg…"></label><label class="lab" style="margin:0">放在<select class="inp" id="seZ">${ZONES.map(([z, l]) => `<option value="${z}" ${it.zone === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form');
-  if (keepVals) { $('#siQ').value = keepVals.q; $('#siI').value = keepVals.i; $('#siE').value = keepVals.e; }
+      <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form stkp');
+  if (keepVals) { $('#siQ').value = keepVals.q; $('#siI').value = keepVals.i; $('#siE').value = keepVals.e; $('#spD').value = keepVals.pd; $('#spQ').value = keepVals.pq; $('#spN').value = keepVals.pn; }
+  $('#spGo').onclick = async () => {
+    const q = +$('#spQ').value, d = $('#spD').value, n = $('#spN').value.trim();
+    if (!d) return toast('請選哪一天', true); if (!(q > 0)) return toast('請填要扣多少', true);
+    if (d < todayS()) return toast('不能選已經過去的日子', true);
+    try { await rpc('stockOp', it.id, 'plan', { p: { date: d, qty: q, note: n }, today: todayS() }); $('#spQ').value = ''; $('#spN').value = '';
+      toast(`${mdD(d)} 會自動扣 ${q}${it.unit || ''}`); if (d === todayS()) rpc('stockOp', it.id, 'applyPlans', { today: todayS() }).catch(() => {}); }
+    catch (err) { toast('沒存到：' + err.message, true); }
+  };
+  document.querySelectorAll('[data-unplan]').forEach(b => b.onclick = async () => {
+    try { await rpc('stockOp', it.id, 'unplan', { pid: b.dataset.unplan, today: todayS() }); toast('取消了'); } catch (err) { toast('沒存到：' + err.message, true); }
+  });
   $('#siGo').onclick = async () => {
     const q = +$('#siQ').value; if (!(q > 0)) return toast('請填進貨數量', true);
     const inD = $('#siI').value || todayS(), exp = $('#siE').value || '';
