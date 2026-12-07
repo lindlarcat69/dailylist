@@ -1254,7 +1254,10 @@ const API = {
     return new Promise(res => {
       const t = setTimeout(() => { RPC.delete(id); res({ ok: false, msg: '連不上，請確認清單有登入、網路正常' }); }, 15000);
       RPC.set(id, v => { clearTimeout(t); res(v); });
-      if (process.env.DL_SHOT) { console.log('RPC', b.fn, JSON.stringify(b.args).slice(0, 160)); RPC.delete(id); clearTimeout(t); return res({ ok: true }); }
+      if (process.env.DL_SHOT) { console.log('RPC', b.fn, JSON.stringify(b.args).slice(0, 120)); RPC.delete(id); clearTimeout(t);
+        if (b.fn === 'noteImgGet') return res({ ok: true, val: global.__testImg || '' });
+        if (b.fn === 'noteImgPut') return res({ ok: true, val: 'new' + Math.random().toString(36).slice(2, 6) });
+        return res({ ok: true }); }
       send({ kind: 'rpc', id, fn: b.fn, args: b.args || [] });
     });
   },
@@ -1400,10 +1403,24 @@ else {
 // 開發測試用：自動截圖
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  await wait(2500); setCollapsed(true); setCollapsed(false);
-  API['board/notes']({ notes: [], stock: [], me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
-  openBoard(); await wait(2000);
-  await boardWin.webContents.executeJavaScript(`__board.openEditor({scope:'all', title:'很長'.repeat(60)}); 1`); await wait(500);
-  console.log('T title len', await boardWin.webContents.executeJavaScript(`document.querySelector('#eT').value.length`));
+  await wait(2500);
+  const y = new Date(Date.now() - 864e5).toISOString();
+  const N = (id, o) => ({ id, author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {}, tags: [], cond: '', scope: 'all', cat: '報修', ...o });
+  const notes = [N('n1', { title: '冷凍庫門關不緊', cond: '照片如下，總務說下週來修', imgs: ['i1', 'i2'], x: 40, y: 40 }), N('n2', { title: '沒有圖片的便條', cond: '對照用', cat: '行政', x: 310, y: 40 })];
+  API['board/notes']({ notes, stock: [], me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
+  openBoard(); await wait(1500);
+  global.__testImg = await boardWin.webContents.executeJavaScript(`(()=>{const c=document.createElement('canvas');c.width=400;c.height=300;const g=c.getContext('2d');const gr=g.createLinearGradient(0,0,400,300);gr.addColorStop(0,'#7aa7d9');gr.addColorStop(1,'#e6c27a');g.fillStyle=gr;g.fillRect(0,0,400,300);g.fillStyle='#fff';g.font='bold 48px sans-serif';g.fillText('照片',140,170);return c.toDataURL('image/jpeg',.8)})()`);
+  boardWin.setSize(1300, 820); await boardWin.webContents.executeJavaScript(`__board.apply(__board.B()); 1`).catch(()=>{});
+  API['board/notes']({ notes, stock: [], me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
+  await wait(1500);
+  const shot = async n => fs.writeFileSync(path.join(dir, n + '.png'), (await boardWin.webContents.capturePage()).toPNG());
+  await shot('i1');
+  await boardWin.webContents.executeJavaScript(`__board.openNote(__board.B().notes[0]); 1`); await wait(800); await shot('i2');
+  await boardWin.webContents.executeJavaScript(`__board.openEditor(__board.B().notes[0]); 1`); await wait(500);
+  // 模擬貼上一張圖
+  await boardWin.webContents.executeJavaScript(`(async()=>{const c=document.createElement('canvas');c.width=800;c.height=600;c.getContext('2d').fillStyle='#c55';c.getContext('2d').fillRect(0,0,800,600);
+    const b=await new Promise(r=>c.toBlob(r,'image/png'));const f=new File([b],'x.png',{type:'image/png'});const dt=new DataTransfer();dt.items.add(f);
+    document.querySelector('#pop').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));})(); 1`); await wait(1500); await shot('i3');
+  await boardWin.webContents.executeJavaScript(`document.querySelector('#eGo').click(); 1`); await wait(1500);
   quitting = true; app.exit(0);
 }

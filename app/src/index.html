@@ -1026,7 +1026,7 @@ function startNotesWatch(){
   Cloud.watchNotes(list => {
     NT.list = list;
     const cut = Date.now() - 30*864e5;
-    for (const n of list) if (n.deleted && n.deletedAt && new Date(n.deletedAt).getTime() < cut) Cloud.purgeNote(n.id).catch(()=>{});
+    for (const n of list) if (n.deleted && n.deletedAt && new Date(n.deletedAt).getTime() < cut) { for (const i of (n.imgs||[])) Cloud.noteImgDel(i); Cloud.purgeNote(n.id).catch(()=>{}); }
     noteDot();
     pushBoard();
     // 別人改了我寫的便條 → Windows 通知（每次修改只通知一次）
@@ -1059,7 +1059,7 @@ function openBoard(prefill){
   api('/api/board/open', { prefill: prefill||null });
 }
 // 白板視窗要做的雲端動作，由這裡（已登入）代為執行
-const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash'];
+const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash','noteImgPut','noteImgGet','noteImgCopy','noteImgDel'];
 async function doRpc(e){
   let res;
   try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }

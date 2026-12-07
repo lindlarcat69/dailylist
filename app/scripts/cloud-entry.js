@@ -295,7 +295,7 @@ const Cloud = {
   async saveNote(n, id) {
     if (!me) throw new Error('請先登入');
     const now = new Date().toISOString();
-    const body = { title: n.title || '', cond: n.cond || '', cat: n.cat || '其他', tags: n.tags || [], scope: n.scope || 'all', color: n.color || '' };
+    const body = { title: n.title || '', cond: n.cond || '', cat: n.cat || '其他', tags: n.tags || [], scope: n.scope || 'all', color: n.color || '', imgs: n.imgs || [] };
     if (n.copyFrom) body.copyFrom = n.copyFrom;
     if (!id && n.x != null) Object.assign(body, { x: n.x, y: n.y, rot: n.rot || 0, z: Date.now() });
     if (!id) {
@@ -307,7 +307,7 @@ const Cloud = {
     await runTransaction(db, async tx => {
       const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這張便籤已經不在了');
       const o = cur.data();
-      const old = { at: o.updated, by: o.updatedByName || '', title: o.title, cond: o.cond, cat: o.cat, tags: o.tags || [], scope: o.scope, color: o.color || '' };
+      const old = { at: o.updated, by: o.updatedByName || '', title: o.title, cond: o.cond, cat: o.cat, tags: o.tags || [], scope: o.scope, color: o.color || '', imgs: o.imgs || [] };
       tx.update(ref, { ...body, updated: now, updatedBy: me.uid, updatedByName: me.name || '', hist: [old, ...(o.hist || [])].slice(0, 20), updatedAt: serverTimestamp() });
     });
     return id;
@@ -320,6 +320,20 @@ const Cloud = {
     if (!me) return;
     await updateDoc(doc(db, 'notes', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField(), ...(pos || {}), z: Date.now() });
   },
+  /** 便條圖片：小圖（貼在便條上）和大圖（點開看）分開存，打開白板只要下載小圖 */
+  async noteImgPut(scope, t, d) {
+    const id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+    await setDoc(doc(db, 'noteimg', id), { scope, t, owner: me.uid });
+    await setDoc(doc(db, 'noteimgfull', id), { scope, d, owner: me.uid });
+    return id;
+  },
+  async noteImgGet(id, full) { const x = await getDoc(doc(db, full ? 'noteimgfull' : 'noteimg', id)); return x.exists() ? (full ? x.data().d : x.data().t) : ''; },
+  async noteImgCopy(ids, scope) {
+    const out = [];
+    for (const id of ids || []) { const t = await Cloud.noteImgGet(id, false), d = await Cloud.noteImgGet(id, true); if (t) out.push(await Cloud.noteImgPut(scope, t, d || t)); }
+    return out;
+  },
+  async noteImgDel(id) { for (const c of ['noteimg', 'noteimgfull']) { try { await deleteDoc(doc(db, c, id)); } catch (e) {} } },
   /** 已閱：第一次點開時記下來（之後再看不會改時間） */
   async readNote(id) {
     if (!me) return;

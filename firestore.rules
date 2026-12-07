@@ -52,6 +52,16 @@ service cloud.firestore {
       allow delete: if isMember() && canSee(resource.data.scope) && resource.data.deleted == true;
     }
 
+    // 便條圖片：跟便條一樣，看得到那個白板的人才看得到
+    match /noteimg/{id} {
+      allow read, delete: if isMember() && canSee(resource.data.scope);
+      allow create: if isMember() && canSee(request.resource.data.scope) && request.resource.data.owner == request.auth.uid;
+    }
+    match /noteimgfull/{id} {
+      allow read, delete: if isMember() && canSee(resource.data.scope);
+      allow create: if isMember() && canSee(request.resource.data.scope) && request.resource.data.owner == request.auth.uid;
+    }
+
     // 庫存表：各據點的人和管理者看得到、改得到
     match /stock/{id} {
       allow read: if isMember() && canSee(resource.data.site);

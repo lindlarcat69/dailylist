@@ -204,6 +204,20 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .inrow{display:grid;grid-template-columns:110px 1fr 1fr auto;gap:8px;align-items:end;margin-top:8px}
 .inrow label{font-size:.75rem;color:var(--ink3);display:flex;flex-direction:column;gap:3px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.nimg{position:relative;height:78px;margin:2px -4px 0;border-radius:3px;overflow:hidden;background:rgba(255,255,255,.5);box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);flex:none}
+.nimg img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.nimg b{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.55);color:#fff;font-size:.68rem;padding:1px 6px;border-radius:8px}
+.note.hasimg .tt{-webkit-line-clamp:2}.note.hasimg .cd{-webkit-line-clamp:1}.note.hasimg .tg{display:none}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin:10px 0}
+.gal .g{position:relative;aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:rgba(255,255,255,.6);cursor:zoom-in;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.gal .g img{width:100%;height:100%;object-fit:cover;display:block}
+.gal .g .rm{position:absolute;right:4px;top:4px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:.9rem;cursor:pointer}
+.gal .g.new::after{content:'新';position:absolute;left:4px;top:4px;background:var(--accent);color:#fff;font-size:.68rem;padding:0 6px;border-radius:6px}
+.addimg{border:2px dashed rgba(60,45,0,.25);border-radius:10px;padding:12px;text-align:center;color:var(--ink3);font-size:.88rem;cursor:pointer;background:rgba(255,255,255,.5)}
+.addimg.over{border-color:var(--accent);background:rgba(31,111,92,.08);color:var(--accent)}
+.lbox{position:fixed;inset:0;z-index:130;background:rgba(10,8,2,.85);display:none;align-items:center;justify-content:center;cursor:zoom-out}
+.lbox.on{display:flex}.lbox img{max-width:94vw;max-height:92vh;box-shadow:0 10px 40px rgba(0,0,0,.5);border-radius:4px}
+.lbox span{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);color:#fff;font-size:.9rem;opacity:.8}
 .wait{position:fixed;inset:0;display:grid;place-items:center;font-size:1.1rem;color:var(--ink2);z-index:110;background:#E9E1D2}
 </style>
 </head>
@@ -233,6 +247,7 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 <div class="tip" id="tip"></div>
 <div class="scrim" id="scrim"><div class="pop" id="pop"></div></div>
 <div class="toast" id="toast"></div>
+<div class="lbox" id="lbox"><img id="lbImg" alt=""><span>點一下關閉</span></div>
 <div class="wait" id="wait">讀取便籤中…</div>
 <script>
 'use strict';
@@ -321,6 +336,30 @@ function stamps(n){
     .map(c => `<span class="stp" title="${esc(c.name)}（${esc(c.site||'')}）${mdhm(c.at)} 確認過">${esc(c.name)} ${md(c.at)}</span>`).join('');
 }
 
+// ── 便條圖片 ──
+const IMG = new Map(), FULL = new Map(), IMGWAIT = new Set();
+function needImg(id, full){
+  const M = full ? FULL : IMG, k = (full ? 'f:' : 't:') + id;
+  if (M.has(id) || IMGWAIT.has(k)) return M.get(id);
+  IMGWAIT.add(k);
+  rpc('noteImgGet', id, !!full).then(d => { if (d) { M.set(id, d); document.querySelectorAll(`img[data-img${full ? 'f' : ''}="${id}"]`).forEach(i => i.src = d); } })
+    .catch(() => {}).finally(() => IMGWAIT.delete(k));
+  return '';
+}
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+function shrink(file, max, maxLen, q0){
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onerror = () => rej(new Error('讀不到圖片'));
+    fr.onload = () => { const im = new Image(); im.onerror = () => rej(new Error('這不是圖片')); im.onload = () => {
+      const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      let q = q0, d = c.toDataURL('image/jpeg', q); while (d.length > maxLen && q > .3) { q -= .1; d = c.toDataURL('image/jpeg', q); }
+      res(d); }; im.src = fr.result; }; fr.readAsDataURL(file); });
+}
+async function prepImg(file){ return { t: await shrink(file, 420, 60000, .72), d: await shrink(file, 1600, 700000, .82) }; }
+function lightbox(src){ $('#lbImg').src = src || BLANK; $('#lbox').classList.add('on'); }
+$('#lbox').onclick = () => $('#lbox').classList.remove('on');
+
 // 已閱印章：名字的後兩個字，越左邊越早看
 const sealName = nm => { const a = [...String(nm || '').trim()]; return a.slice(-2).join('') || '?'; };
 const readList = n => Object.entries(n.reads || {}).filter(([u]) => u !== n.author).map(([u, r]) => ({ u, ...r })).sort((a, b) => a.at < b.at ? -1 : 1);
@@ -330,6 +369,7 @@ function noteHtml(n){
   return `<i class="tape"></i>${mine?'<span class="mc">✓ 我確認過</span>':''}
     <div class="ct"><b style="--c:${col}"></b>${esc(cat)}<span class="who">${esc(n.authorName||'')}</span></div>
     <div class="tt">${esc(n.title)}</div>
+    ${(n.imgs||[]).length?`<div class="nimg"><img data-img="${n.imgs[0]}" src="${IMG.get(n.imgs[0]) || needImg(n.imgs[0]) || BLANK}" alt="">${n.imgs.length>1?`<b>📷 ${n.imgs.length}</b>`:''}</div>`:''}
     ${n.cond?`<div class="cd">${esc(n.cond)}</div>`:''}
     ${(n.tags||[]).length?`<div class="tg">${n.tags.map(t=>'#'+esc(t)).join(' ')}</div>`:''}
     <div class="ft">${st?`<div class="stps">${st}</div>`:''}${rs.length?`<div class="seals" title="已閱">${rs.map(sealHtml).join('')}</div>`:''}</div>
@@ -344,7 +384,7 @@ function draw(){
     if (!el) { el = document.createElement('div'); el.dataset.id = n.id; cv.appendChild(el); bindNote(el); }
     if (ui.drag && ui.drag.id === n.id) return;
     const p = posOf(n, i), ok = matches(n);
-    el.className = `note ${colorOf(n)} ${ok ? '' : 'hide'} ${n.cond && (readList(n).length || Object.keys(n.confirms||{}).length) ? 'two' : ''}`;
+    el.className = `note ${colorOf(n)} ${ok ? '' : 'hide'} ${(n.imgs||[]).length ? 'hasimg' : ''} ${n.cond && (readList(n).length || Object.keys(n.confirms||{}).length) ? 'two' : ''}`;
     el.style.left = p.x + 'px'; el.style.top = p.y + 'px'; el.style.setProperty('--r', (p.rot || 0) + 'deg'); el.style.zIndex = i + 1;
     const h = noteHtml(n); if (el._h !== h) { el.innerHTML = h; el._h = h; }
     if (ok) shown++;
@@ -426,7 +466,8 @@ async function drop(p, x, y){
     try {
       const idx = live().filter(q => q.scope === to).length;
       const s = freeSpot(to, idx);
-      await rpc('saveNote', { title: n.title, cond: n.cond, cat: n.cat, tags: n.tags || [], scope: to, color: n.color || '', x: s.x, y: s.y, rot: s.rot, copyFrom: n.id });
+      const imgs = (n.imgs || []).length ? await rpc('noteImgCopy', n.imgs, to) : [];
+      await rpc('saveNote', { title: n.title, cond: n.cond, cat: n.cat, tags: n.tags || [], scope: to, color: n.color || '', imgs, x: s.x, y: s.y, rot: s.rot, copyFrom: n.id });
       toast(`已複製一份到「${boardName(to)}」，標籤也一起帶過去了`);
       tab.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 380 });
     } catch (e) { toast('沒複製成功：' + e.message, true); }
@@ -689,13 +730,13 @@ function openStockNew(){
 }
 
 /* ── 彈出：看便條、編輯、紀錄 ── */
-function pop(html, cls){ const p = $('#pop'); p.className = 'pop ' + (cls || ''); p.innerHTML = html; $('#scrim').classList.add('on'); const x = p.querySelector('.x'); if (x) x.onclick = closePop; }
-function closePop(){ $('#scrim').classList.remove('on'); ui.stkOpen = ''; }
+function pop(html, cls){ const p = $('#pop'); p.onpaste = p.ondragover = p.ondragleave = p.ondrop = null; p.className = 'pop ' + (cls || ''); p.innerHTML = html; $('#scrim').classList.add('on'); const x = p.querySelector('.x'); if (x) x.onclick = closePop; }
+function closePop(){ $('#scrim').classList.remove('on'); ui.stkOpen = ''; const p = $('#pop'); p.onpaste = p.ondragover = p.ondragleave = p.ondrop = null; }
 $('#scrim').onclick = e => { if (e.target.id === 'scrim') closePop(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#scrim').classList.contains('on')) closePop(); else $('#drawer').classList.remove('on'); } });
 // 兩個版本差在哪
-const FIELDS = [['title','重點'],['cond','補充'],['cat','分類'],['tags','標籤'],['scope','白板'],['color','顏色']];
-const fv = (k, v) => k === 'tags' ? (v || []).map(t => '#' + t).join(' ') : k === 'scope' ? (v === 'all' ? '公司' : v) : k === 'color' ? ((COLORS.find(c => c[0] === v) || [])[1] || '') : (v || '');
+const FIELDS = [['title','重點'],['cond','補充'],['cat','分類'],['tags','標籤'],['scope','白板'],['color','顏色'],['imgs','圖片']];
+const fv = (k, v) => k === 'imgs' ? ((v || []).length ? `${v.length} 張` : '沒有') : k === 'tags' ? (v || []).map(t => '#' + t).join(' ') : k === 'scope' ? (v === 'all' ? '公司' : v) : k === 'color' ? ((COLORS.find(c => c[0] === v) || [])[1] || '') : (v || '');
 function diffs(newer, older){
   const out = [];
   for (const [k, l] of FIELDS) { const a = fv(k, older[k]), b = fv(k, newer[k]); if (a !== b) out.push(`${l}：${a ? `<del>${esc(a)}</del> → ` : ''}<ins>${esc(b || '（清空）')}</ins>`); }
@@ -713,6 +754,7 @@ function openNote(n){
     <div class="meta"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:700"><i style="width:9px;height:9px;border-radius:50%;background:${col}"></i>${esc(cat)}</span><span>${n.scope==='all'?'🏢 公司':'📍 '+esc(n.scope)}</span><span style="margin-left:auto">${esc(n.authorName)}（${esc(n.authorSite||'')}）${md(n.created)} 寫的</span></div>
     <h2 style="margin-top:8px">${esc(n.title)}</h2>
     ${n.cond?`<div class="body">${esc(n.cond)}</div>`:''}
+    ${(n.imgs||[]).length?`<div class="gal">${n.imgs.map(i=>`<div class="g" data-big="${i}"><img data-imgf="${i}" src="${FULL.get(i) || IMG.get(i) || needImg(i) || BLANK}" alt=""></div>`).join('')}</div>`:''}
     ${(n.tags||[]).length?`<div style="color:#2F5684;font-size:.9rem">${n.tags.map(t=>'#'+esc(t)).join('　')}</div>`:''}
     <div class="row">
       <button class="btn ${mine?'on':''}" id="pc">${mine?'✓ 我確認過了':'👍 我也確認過'}</button>
@@ -723,14 +765,19 @@ function openNote(n){
     <div class="sec"><b>✏ 修改紀錄（${edits.length}）</b>${edits.length?edits.map(e=>`<div class="chg"><small>${esc(e.by)}　${mdhm(e.at)}</small>${e.d.join('<br>')}</div>`).join(''):'<div class="meta" style="margin-top:6px">還沒有人改過</div>'}</div>`, colorOf(n));
   $('#pc').onclick = async () => { try { await rpc('confirmNote', n.id, !mine); toast(mine ? '已取消確認' : `已蓋章：${(B.me||{}).name||''} ${md(new Date().toISOString())}`); closePop(); } catch (e) { toast('沒存到：' + e.message, true); } };
   $('#pe').onclick = () => openEditor(n);
+  for (const i of (n.imgs||[])) if (!FULL.has(i)) needImg(i, true);
+  document.querySelectorAll('[data-big]').forEach(g => g.onclick = () => { const i = g.dataset.big; lightbox(FULL.get(i) || IMG.get(i)); if (!FULL.has(i)) needImg(i, true); });
 }
 function openEditor(n){
   const E = { title: n.title || '', cond: n.cond || '', cat: n.cat || '', tags: (n.tags || []).slice(), color: n.color || '', scope: n.scope || ui.board };
+  const IM = { keep: (n.imgs || []).slice(), add: [] };
   const bs = boards();
   pop(`<button class="x">✕</button>
     <h2 style="font-size:1.2rem">${!n.id ? `貼一張新便條到「${esc(boardName(E.scope))}」` : n.author === (B.me||{}).uid ? '編輯便條' : '建議修改'}</h2>
     <label class="lab">重點（會用大字寫在便條上，字多會用「…」）</label><textarea class="inp" id="eT" rows="2" placeholder="例如：凍番茄改向優良農產叫貨" style="font-size:1.08rem;font-weight:700;resize:vertical">${esc(E.title)}</textarea>
     <label class="lab">條件／補充（選填，多長都可以，便條上放不下會用「…」）</label><textarea class="inp" id="eC" rows="4" placeholder="例如：每週三前下單，最少 10 箱">${esc(E.cond)}</textarea>
+    <label class="lab">圖片（選填）</label><div class="gal" id="eGal" style="margin:0 0 8px"></div>
+    <div class="addimg" id="eAdd">📷 加圖片：點這裡選，或直接 <b>Ctrl+V 貼上截圖</b>、把圖片拖進來<input type="file" id="eFile" accept="image/*" multiple hidden></div>
     <label class="lab">分類</label><div class="cats" id="eK">${CATS.map(([c,col])=>`<button data-k="${c}" style="--c:${col}" class="${E.cat===c?'on':''}"><i></i>${c}</button>`).join('')}</div>
     <label class="lab">便條紙顏色</label><div class="sw" id="eS">${COLORS.map(([k,l])=>`<button class="mini ${k} ${(E.color||'')===k?'on':''}" data-s="${k}" title="${l}" style="--r:0deg;padding:0"></button>`).join('')}</div>
     <label class="lab">貼在哪個白板</label><select class="inp" id="eB">${bs.map(([k,l])=>`<option value="${esc(k)}">${esc(l)}</option>`).join('')}</select>
@@ -738,6 +785,24 @@ function openEditor(n){
     <div class="row" style="justify-content:flex-end"><button class="btn" id="eX">取消</button><button class="btn pri" id="eGo">${n.id ? '儲存' : '貼上去'}</button></div>
     ${n.id ? `<div class="meta" style="margin-top:10px">${n.author === (B.me||{}).uid ? '改了之後，便條的「修改紀錄」會記下改了什麼。' : `改完會直接更新這張便條，並通知寫的人（${esc(n.authorName||'')}）。改了什麼會記在「修改紀錄」裡。`}</div>` : ''}`, 'form');
   $('#eB').value = E.scope;
+  const drawGal = () => { $('#eGal').innerHTML = IM.keep.map(i => `<div class="g"><img data-img="${i}" src="${IMG.get(i) || needImg(i) || BLANK}" alt=""><button class="rm" data-rk="${i}" title="拿掉">✕</button></div>`).join('')
+      + IM.add.map((x, j) => `<div class="g new"><img src="${x.t}" alt=""><button class="rm" data-ra="${j}" title="拿掉">✕</button></div>`).join('');
+    $('#eGal').querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { IM.keep = IM.keep.filter(i => i !== b.dataset.rk); drawGal(); });
+    $('#eGal').querySelectorAll('[data-ra]').forEach(b => b.onclick = () => { IM.add.splice(+b.dataset.ra, 1); drawGal(); }); };
+  const addFiles = async files => {
+    const fs = [...files].filter(f => /^image\//.test(f.type)); if (!fs.length) return;
+    if (IM.keep.length + IM.add.length + fs.length > 8) return toast('一張便條最多 8 張圖片', true);
+    toast('處理圖片中…');
+    for (const f of fs) { try { IM.add.push(await prepImg(f)); drawGal(); } catch (err) { toast(err.message, true); } }
+  };
+  drawGal();
+  $('#eAdd').onclick = e => { if (e.target.id !== 'eFile') $('#eFile').click(); };
+  $('#eFile').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+  const pp = $('#pop');
+  pp.onpaste = e => { const fs = [...(e.clipboardData || {}).items || []].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (fs.length) { e.preventDefault(); addFiles(fs); } };
+  pp.ondragover = e => { e.preventDefault(); $('#eAdd').classList.add('over'); };
+  pp.ondragleave = () => $('#eAdd').classList.remove('over');
+  pp.ondrop = e => { e.preventDefault(); $('#eAdd').classList.remove('over'); addFiles(e.dataTransfer.files); };
   $('#eK').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; E.cat = b.dataset.k; $('#eK').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); if (!E.color) $('#eS').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.s === catOf(E.cat)[2])); };
   $('#eS').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; E.color = b.dataset.s; $('#eS').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   $('#eX').onclick = closePop;
@@ -755,7 +820,15 @@ function openEditor(n){
         const w = $('#wrap'), cx = (w.clientWidth / 2) / ui.k - NW / 2 + (Math.random() * 160 - 80), cy = (w.scrollTop + w.clientHeight / 2) / ui.k - NH / 2 + (Math.random() * 80 - 40);
         Object.assign(E, { x: Math.max(20, Math.min(W - NW - 20, cx)), y: Math.max(20, cy), rot: Math.round(Math.random() * 50 - 25) / 10 });
       }
+      // 圖片：先傳新的；換白板的話舊圖要複製一份到新白板（不然那邊的人看不到）
+      if (IM.add.length) b.textContent = `上傳圖片 0/${IM.add.length}…`;
+      let keep = IM.keep;
+      if (n.id && E.scope !== n.scope && keep.length) keep = await rpc('noteImgCopy', keep, E.scope);
+      const added = [];
+      for (const x of IM.add) { added.push(await rpc('noteImgPut', E.scope, x.t, x.d)); IMG.set(added[added.length - 1], x.t); FULL.set(added[added.length - 1], x.d); b.textContent = `上傳圖片 ${added.length}/${IM.add.length}…`; }
+      E.imgs = [...keep, ...added];
       await rpc('saveNote', E, n.id || undefined);
+      for (const i of (n.imgs || [])) if (E.scope !== n.scope || !E.imgs.includes(i)) rpc('noteImgDel', i).catch(() => {});
       if (E.scope !== ui.board) { ui.board = E.scope; drawTop(); }
       closePop(); toast(!n.id ? '貼好了！' : n.author === (B.me||{}).uid ? '已儲存' : `改好了，已通知 ${n.authorName || '寫的人'}`);
     } catch (e) { toast('沒存到：' + e.message, true); b.disabled = false; b.textContent = '再試一次'; }
