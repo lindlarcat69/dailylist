@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence,
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc } from 'firebase/firestore';
+import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc, getDocs, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import * as SL from '../../app/scripts/stocklib.js';
 
 const CONFIG = {
@@ -105,6 +105,9 @@ function todayItems(U) {
 let me = null, U = null, unsub = null, ASG = [], unsubAsg = null, STK = null, unsubStk = null;
 let PAGE = new URLSearchParams(location.search).get('p') === 'stock' ? 'stock' : (localStorage.getItem('dl.page') || 'today');
 const SK = { site: '', zone: 'dry', q: '' };
+// 記一筆可以寄給別人：變成指派給他的任務
+const SEND = { to: [], names: {}, date: '', due: '', text: '' };
+let MEMBERS = null, SENT = [], unsubSent = null;
 const params = new URLSearchParams(location.search);
 function toast(t, bad) { const el = $('#toast'); el.textContent = t; el.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => el.className = '', 2600); }
 
@@ -153,9 +156,14 @@ function render() {
     </header>
     ${navHtml()}
     <section class="add">
-      <textarea id="adT" rows="2" placeholder="突然想到的事，記在這裡…（會送到電腦）"></textarea>
-      <button class="pri" id="adGo">送出</button>
+      <textarea id="adT" rows="2" placeholder="${SEND.to.length ? `要請 ${esc(SEND.to.map(u => SEND.names[u]).join('、'))} 做什麼？` : '突然想到的事，記在這裡…（會送到電腦）'}">${esc(SEND.text)}</textarea>
+      <button class="pri" id="adGo">${SEND.to.length ? '寄出' : '送出'}</button>
     </section>
+    <div class="to">寄給：<button class="tob ${SEND.to.length ? '' : 'on'}" id="toMe">我自己</button><button class="tob ${SEND.to.length ? 'on' : ''}" id="toPick">${SEND.to.length ? `👥 ${esc(SEND.to.map(u => SEND.names[u]).join('、'))}` : '👥 其他人…'}</button></div>
+    ${SEND.to.length ? `<div class="toopt"><label>哪天要做<input type="date" id="toD" value="${SEND.date || d2s(today())}"></label>
+      <label>幾點前（選填）<select id="toDue"><option value="">不設定</option>${Array.from({ length: 17 }, (_, i) => i + 6).map(h => `<option value="${pad(h)}:00" ${SEND.due === pad(h) + ':00' ? 'selected' : ''}>${h < 12 ? '上午 ' + h : h === 12 ? '中午 12' : '下午 ' + (h - 12)} 點</option>`).join('')}</select></label></div>
+      <p class="muted pad" style="margin:4px 0 0;font-size:.8rem">會出現在對方的清單上（電腦和手機都會），對方打勾你會看到；設了時間，過了還沒做你們都會收到通知。</p>` : ''}
+    ${sentHtml()}
     ${inbox.length ? `<h2>📨 已送出，等電腦確認（${inbox.length}）</h2>
       ${inbox.map(x => `<div class="row inbox"><div class="tx">${esc(x.text)}<small>${esc(x.atLabel || '')}</small></div><button class="ghost sm" data-del="${x.id}">撤回</button></div>`).join('')}` : ''}
     <h2>📝 臨時便利貼</h2>
@@ -164,7 +172,14 @@ function render() {
     ${v.today.length ? v.today.map(rowHtml).join('') : '<p class="muted pad">今天沒有排定的工作</p>'}
     ${v.later ? `<p class="muted pad">另有 ${v.later} 件之後才會出現</p>` : ''}
     <p class="muted pad foot">在電腦上打開清單，就能新增、編輯任務</p>`;
-  $('#adGo').onclick = addInbox; bindNav();
+  $('#adGo').onclick = () => SEND.to.length ? sendTo() : addInbox(); bindNav();
+  $('#adT').oninput = e => { SEND.text = e.target.value; };
+  $('#toMe').onclick = () => { SEND.to = []; render(); };
+  $('#toPick').onclick = pickPeople;
+  if ($('#toD')) { $('#toD').onchange = e => { SEND.date = e.target.value; }; $('#toDue').onchange = e => { SEND.due = e.target.value; }; }
+  document.querySelectorAll('[data-unsend]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定收回？'; return; }
+    try { await deleteDoc(doc(db, 'assignments', b.dataset.unsend)); toast('收回了，對方清單上也會拿掉'); } catch (e) { toast('收不回來：' + (e.code || e.message), true); } });
   $('#bMenu').onclick = menu;
   document.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => b.dataset.asg ? toggleAsg(b.dataset.asg, b.dataset.occ, !b.classList.contains('on')) : toggleDone(b.dataset.chk, b.dataset.occ, !b.classList.contains('on')));
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => delInbox(b.dataset.del));
@@ -308,6 +323,54 @@ async function addInbox() {
   catch (e) { toast('沒送出去：' + (e.code || e.message), true); }
   $('#adGo').disabled = false;
 }
+async function loadMembers() {
+  if (MEMBERS) return MEMBERS;
+  const qs = await getDocs(collection(db, 'members'));
+  const order = ['林口', '崇光', '青山', '成功', '蘆洲', '新埔', '其他'];
+  MEMBERS = qs.docs.map(d => ({ uid: d.id, ...d.data() })).filter(m => m.active !== false)
+    .sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site) || String(a.name).localeCompare(String(b.name), 'zh-Hant'));
+  return MEMBERS;
+}
+async function pickPeople() {
+  const m = $('#sheet');
+  m.innerHTML = `<div class="sheet-in"><h3 style="margin:4px 0">要寄給誰？（可以複選）</h3><p class="muted pad">讀取中…</p></div>`; m.classList.add('on');
+  let ms; try { ms = await loadMembers(); } catch (e) { m.innerHTML = `<div class="sheet-in"><p class="err">讀不到成員：${esc(e.code || e.message)}</p><button class="item" id="pkX">關閉</button></div>`; $('#pkX').onclick = () => m.classList.remove('on'); return; }
+  const sel = new Set(SEND.to); let last = null;
+  const draw = () => {
+    m.innerHTML = `<div class="sheet-in"><h3 style="margin:4px 0">要寄給誰？（可以複選）</h3>
+      ${ms.filter(x => x.uid !== me.uid).map(x => { const h = x.site !== last ? `<div class="muted" style="font-size:.8rem;margin-top:6px">${esc(x.site || '其他')}</div>` : ''; last = x.site;
+        return h + `<button class="item pk ${sel.has(x.uid) ? 'on' : ''}" data-pk="${x.uid}">${sel.has(x.uid) ? '✓ ' : ''}${esc(x.name)}</button>`; }).join('')}
+      <button class="pri big" id="pkOk">${sel.size ? `好，寄給 ${sel.size} 人` : '不寄給別人'}</button></div>`;
+    last = null;
+    m.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => { const u = b.dataset.pk; sel.has(u) ? sel.delete(u) : sel.add(u); const st = m.querySelector('.sheet-in').scrollTop; draw(); m.querySelector('.sheet-in').scrollTop = st; });
+    $('#pkOk').onclick = () => { SEND.to = [...sel]; SEND.names = Object.fromEntries(ms.map(x => [x.uid, x.name])); m.classList.remove('on'); render(); };
+  };
+  draw(); m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
+}
+async function sendTo() {
+  const text = ($('#adT').value || '').trim(); if (!text) return toast('要寫做什麼', true);
+  const date = ($('#toD') && $('#toD').value) || d2s(today()), due = ($('#toDue') && $('#toDue').value) || '';
+  const toNames = Object.fromEntries(SEND.to.map(u => [u, SEND.names[u] || '?']));
+  $('#adGo').disabled = true;
+  try {
+    await addDoc(collection(db, 'assignments'), { from: me.uid, fromName: me.name || '', fromSite: me.site || '', to: SEND.to, toNames,
+      task: { name: text, freq: 'once', date, days: [], due, remind: '', note: '', created: d2s(today()) },
+      st: {}, created: new Date().toISOString(), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    toast(`已寄給 ${Object.values(toNames).join('、')}`);
+    SEND.text = ''; SEND.to = []; SEND.date = ''; SEND.due = ''; render();
+  } catch (e) { toast('沒寄出去：' + (e.code || e.message), true); $('#adGo').disabled = false; }
+}
+// 我寄給別人的：今天和之後的，看每個人做了沒
+function sentHtml() {
+  const td = d2s(today()), list = SENT.filter(a => a.task && a.task.freq === 'once' && a.task.date >= d2s(addDays(today(), -1)))
+    .sort((a, b) => (a.task.date || '').localeCompare(b.task.date || ''));
+  if (!list.length) return '';
+  return `<h2>📤 寄給別人的（${list.length}）</h2>` + list.map(a => { const occ = a.task.date;
+    const ppl = (a.to || []).map(u => { const ok = (((a.st || {})[u] || {})[occ] || {}).s === 'done', late = !ok && (occ < td || (occ === td && a.task.due && `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}` > a.task.due));
+      return `<span class="pp ${ok ? 'ok' : late ? 'late' : ''}">${ok ? '✓' : late ? '⚠' : '⏳'} ${esc((a.toNames || {})[u] || '?')}</span>`; }).join('');
+    return `<div class="row sent"><div class="tx"><span class="nm">${esc(a.task.name)}</span><small>${occ === td ? '今天' : mdw(s2d(occ))}${a.task.due ? `・${a.task.due} 前` : ''}</small><div class="ppl">${ppl}</div></div>
+      <button class="ghost sm" data-unsend="${a.id}">收回</button></div>`; }).join('');
+}
 async function delInbox(id) {
   try { await mutate(d => { d.inbox = (d.inbox || []).filter(x => x.id !== id); d.deleted = { ...(d.deleted || {}), [id]: Date.now() }; }); }
   catch (e) { toast('撤回失敗', true); }
@@ -360,6 +423,7 @@ onAuthStateChanged(auth, async u => {
   if (unsub) { unsub(); unsub = null; }
   if (unsubAsg) { unsubAsg(); unsubAsg = null; } ASG = [];
   if (unsubStk) { unsubStk(); unsubStk = null; } STK = null;
+  if (unsubSent) { unsubSent(); unsubSent = null; } SENT = []; MEMBERS = null; SEND.to = [];
   if (!u) { me = null; U = null; return showLogin(); }
   try {
     const ms = await getDoc(doc(db, 'members', u.uid));
@@ -372,9 +436,11 @@ onAuthStateChanged(auth, async u => {
   unsubAsg = onSnapshot(query(collection(db, 'assignments'), where('to', 'array-contains', u.uid)),
     s => { ASG = s.docs.map(x => ({ id: x.id, ...x.data() })); if (U) render(); }, () => {});
   watchStock();
+  unsubSent = onSnapshot(query(collection(db, 'assignments'), where('from', '==', u.uid)),
+    s => { SENT = s.docs.map(x => ({ id: x.id, ...x.data() })); if (U && PAGE === 'today') render(); }, () => {});
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 測試用：不登入直接看畫面
-window.__dlPreview = (m, u, a, st, pg) => { me = m; U = u; ASG = a || []; if (st) STK = st; if (pg) PAGE = pg; render(); };
+window.__dlPreview = (m, u, a, st, pg, x) => { me = m; U = u; ASG = a || []; if (st) STK = st; if (pg) PAGE = pg; if (x) { Object.assign(SEND, x.send || {}); SENT = x.sent || []; } render(); };
