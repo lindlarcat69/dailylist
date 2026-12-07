@@ -1,0 +1,33 @@
+name: 做免安裝版（USB 用）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: 打包成資料夾（不做安裝檔）
+        run: npx electron-builder --win dir --x64 --publish never
+      - name: 壓縮並附到最新版
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          mv dist/win-unpacked dist/DailyList
+          cd dist && 7z a -tzip "DailyList-Portable.zip" DailyList >/dev/null
+          gh release upload "v$v" "DailyList-Portable.zip" --clobber
