@@ -15,7 +15,7 @@ input,select{font-family:inherit;font-size:1rem;color:var(--ink)}
 /* 背景 */
 #bg{position:absolute;inset:0;overflow:hidden;opacity:var(--imgOp,1);z-index:0}
 .blob{display:none}
-#glass{position:absolute;inset:0;background:var(--glass);backdrop-filter:blur(18px);z-index:0;transition:background .2s}
+#glass{position:absolute;inset:0;background:var(--glass);backdrop-filter:blur(var(--blur,18px));z-index:0;transition:background .2s}
 .blob{position:absolute;border-radius:50%;filter:blur(2px)}
 .b1{right:-70px;top:-50px;width:300px;height:300px;background:#F7B24A}
 .b2{left:-60px;bottom:70px;width:260px;height:260px;background:#EEDB9A}
@@ -312,3 +312,5 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .tbr .bar{height:6px;margin:0}
 .tbl{font-size:.8rem;color:#B23A1C;font-weight:600}
 .sb.pri{background:var(--accent);color:#fff}
+/* 有背景圖片時：直接壓在圖上的字加一圈白光，比較看得清楚 */
+body.hasimg .sec-h,body.hasimg #panel>header,body.hasimg .bar~.hint,body.hasimg .fi>.hint{text-shadow:0 0 4px rgba(255,255,255,.95),0 0 10px rgba(255,255,255,.8)}

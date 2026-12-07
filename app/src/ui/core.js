@@ -85,9 +85,13 @@ function setupBg(){
 function applyLook(){
   const s=S.settings;
   const op = +s.opacity, hasImg = s.bgOn && S.bgs.length > 0, st = document.documentElement.style;
-  st.setProperty('--glass', `rgba(255,251,240,${hasImg ? op*0.45 : op})`);
-  st.setProperty('--imgOp', op);
-  st.setProperty('--cardA', Math.min(.9, .35 + op*.5));
+  // 有背景圖：「底色濃淡」管圖片蓋住桌面的程度，「背景圖片清楚程度」管圖片上那層霧（白色＋模糊）有多厚
+  const clr = s.bgClear==null ? .7 : +s.bgClear;
+  st.setProperty('--glass', `rgba(255,251,240,${hasImg ? (1-clr)*0.6 : op})`);
+  st.setProperty('--blur', hasImg ? `${Math.round((1-clr)*18)}px` : '18px');
+  st.setProperty('--imgOp', hasImg ? op : 1);
+  document.body.classList.toggle('hasimg', hasImg);
+  st.setProperty('--cardA', hasImg ? Math.min(.9, .42 + (1-clr)*.45) : Math.min(.9, .35 + op*.5));
   document.documentElement.style.fontSize = (15*(+s.fontScale||1))+'px';
   setupBg();
 }

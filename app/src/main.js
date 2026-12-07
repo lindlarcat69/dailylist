@@ -61,7 +61,7 @@ function templateTasks() {
     mkTask('月底報表列印', 'monthend', { action: { mode: 'file', path: '{desktop}\\月底要印的' } }),
   ];
 }
-const DEFAULT_SETTINGS = { name: '', opacity: 0.72, fontScale: 1, bgOn: true, bgInterval: 30, onTop: false, autostart: true,
+const DEFAULT_SETTINGS = { name: '', opacity: 0.72, bgClear: 0.7, fontScale: 1, bgOn: true, bgInterval: 30, onTop: false, autostart: true,
   width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null, learn: true, snoozeMin: 10, nick: '' };
 
 let D = { settings: { ...DEFAULT_SETTINGS }, tasks: [], done: {}, skipped: {}, moved: {}, doneAt: {}, snooze: {}, reminded: {}, lastSeen: '', firstRun: true,
@@ -999,7 +999,7 @@ function installUpdate() { markTry(updateReady); quitting = true; save(); if (LE
 
 // ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
 // 只有自己讀得到；換電腦登入會自動帶過來，換別人登入會清掉
-const PREF_KEYS = ['opacity', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn', 'snoozeMin', 'nick'];
+const PREF_KEYS = ['opacity', 'bgClear', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn', 'snoozeMin', 'nick'];
 const BG_MAX = 12;
 let prefsApplying = false, prefsT = null;
 function bgList() {

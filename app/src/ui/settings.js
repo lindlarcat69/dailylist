@@ -80,13 +80,14 @@ function openSettings(){
       <div class="set"><div>🔍 學習模式<small>學會每件事要用哪個檔案，用完會問你做完了沒。只存在這台電腦</small></div>${sw('stLearn', S.learn && S.learn.on)}</div>
       <button class="mini" id="stLearnV">看學習模式學到了什麼</button>`)}
     ${G('look','🎨 外觀','透明度、字、大小、背景圖片',`
-      <div><span class="lab">底色濃淡 <span id="stOpV">${Math.round(s.opacity*100)}%</span><span class="hint">　越低越透明，看得到後面的桌面</span></span><input type="range" id="stOp" min="0.1" max="1" step="0.01" value="${s.opacity}"></div>
+      <div><span class="lab">底色濃淡 <span id="stOpV">${Math.round(s.opacity*100)}%</span><span class="hint">　越低越透明，看得到後面的桌面${S.bgs.length&&s.bgOn?'（有背景圖片時：圖片蓋住桌面的程度）':''}</span></span><input type="range" id="stOp" min="0.1" max="1" step="0.01" value="${s.opacity}"></div>
       <div><span class="lab">字的大小 <span id="stFsV">${Math.round(s.fontScale*100)}%</span></span><input type="range" id="stFs" min="0.85" max="1.3" step="0.05" value="${s.fontScale}"></div>
       <div><span class="lab">清單寬度 <span id="stWV">${s.width}</span></span><input type="range" id="stW" min="300" max="440" step="10" value="${s.width}"></div>
       <div><span class="lab">清單高度 <span id="stHV">${s.heightPct}%</span></span><input type="range" id="stH" min="40" max="100" step="5" value="${s.heightPct}"></div>
       <button class="mini" id="stPos">清單位置回到右上角</button>
       <div class="set"><div>永遠在最上層<small>不會被其他視窗蓋住</small></div>${sw('stTop', s.onTop)}</div>
       <div class="set"><div>背景圖片<small>${S.bgs.length?`資料夾裡有 ${S.bgs.length} 張`:'「背景圖片」資料夾是空的'}</small></div>${sw('stBg', s.bgOn)}</div>
+      <div><span class="lab">背景圖片清楚程度 <span id="stClV">${Math.round((s.bgClear==null?.7:+s.bgClear)*100)}%</span><span class="hint">　越高圖片越清楚；字看不清楚就調低一點</span></span><input type="range" id="stCl" min="0" max="1" step="0.05" value="${s.bgClear==null?.7:s.bgClear}"></div>
       <div class="set"><div>多張圖片時，幾秒換一張</div><select class="inp" id="stBgI" style="width:110px;height:36px">${[10,30,60,300,900].map(v=>`<option value="${v}" ${+s.bgInterval===v?'selected':''}>${v<60?v+' 秒':(v/60)+' 分鐘'}</option>`).join('')}</select></div>
       <button class="mini" id="stBgF">打開「背景圖片」資料夾</button>
       ${S.cloud&&S.cloud.uid?'<div class="hint">☁ 外觀、背景圖片、Gemini 金鑰會跟著你的帳號：換電腦登入會自動帶過來，換別人登入會換成他的。</div>':''}`)}
@@ -118,6 +119,8 @@ function openSettings(){
   const sc=$('#stChk'); if (sc) sc.onclick=async()=>{ sc.textContent='檢查中…'; const r=await api('/api/update/check'); sc.textContent = r.ok ? (r.newer?`有新版 ${r.latest}，下載中…`:'已經是最新版') : (r.msg||'檢查失敗'); };
   $('#stOp').oninput=ev=>{ $('#stOpV').textContent=Math.round(ev.target.value*100)+'%'; S.settings.opacity=+ev.target.value; applyLook(); };
   $('#stOp').onchange=ev=>put('opacity', +ev.target.value);
+  $('#stCl').oninput=ev=>{ $('#stClV').textContent=Math.round(ev.target.value*100)+'%'; S.settings.bgClear=+ev.target.value; applyLook(); };
+  $('#stCl').onchange=ev=>put('bgClear', +ev.target.value);
   $('#stFs').oninput=ev=>{ $('#stFsV').textContent=Math.round(ev.target.value*100)+'%'; S.settings.fontScale=+ev.target.value; applyLook(); };
   $('#stFs').onchange=ev=>put('fontScale', +ev.target.value);
   $('#stW').oninput=ev=>$('#stWV').textContent=ev.target.value;
