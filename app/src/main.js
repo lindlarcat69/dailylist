@@ -71,7 +71,7 @@ function templateTasks() {
   ];
 }
 const DEFAULT_SETTINGS = { name: '', opacity: 0.72, fontScale: 1, bgOn: true, bgInterval: 30, onTop: false, autostart: true,
-  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null, learn: true, snoozeMin: 10 };
+  width: 360, heightPct: 100, shutdownCheck: true, toast: true, collapsed: false, pos: null, tabY: null, learn: true, snoozeMin: 10, nick: '' };
 
 let D = { settings: { ...DEFAULT_SETTINGS }, tasks: [], done: {}, skipped: {}, moved: {}, doneAt: {}, snooze: {}, reminded: {}, lastSeen: '', firstRun: true,
   promoteAsked: {}, deleted: {}, cloud: {}, overdue: {}, alarm: {} };
@@ -972,7 +972,7 @@ function installUpdate() { quitting = true; save(); if (LEARN) LEARN.stopWatch()
 
 // ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
 // 只有自己讀得到；換電腦登入會自動帶過來，換別人登入會清掉
-const PREF_KEYS = ['opacity', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn', 'snoozeMin'];
+const PREF_KEYS = ['opacity', 'fontScale', 'bgOn', 'bgInterval', 'onTop', 'width', 'heightPct', 'shutdownCheck', 'toast', 'learn', 'snoozeMin', 'nick'];
 const BG_MAX = 12;
 let prefsApplying = false, prefsT = null;
 function bgList() {
@@ -1412,12 +1412,13 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  D.cloud.uid = 'me'; D.cloud.localOnly = true;
-  const ds = d2s(today()), base = { id: 'a1', from: 'me', to: ['x'], toNames: { x: '王營養師' }, task: { name: '下午三點前傳食登表', freq: 'once', date: ds, due: '15:00' }, st: {} };
-  asgSync({ uid: 'me', toMe: [], sent: [base] });
-  asgSync({ uid: 'me', toMe: [], sent: [{ ...base, st: { x: { [ds]: { s: 'done', at: new Date().toISOString() } } } }] });
-  await wait(1500);
-  console.log('T', [...ALARMS.values()].map(c => c.phase + ':' + c.tag + ':' + c.name + ':' + c.label).join(' | '));
-  fs.writeFileSync(path.join(dir, 'f1.png'), (await alarmWin.webContents.capturePage()).toPNG());
+  API['cloud/bind']({ uid: 'me', name: '黃杰', role: 'admin' }); D.cloud.localOnly = false; D.firstRun = false; save(); send({ kind: 'refresh' }); await wait(800);
+  const js = c => win.webContents.executeJavaScript(c);
+  await js(`closeModal(); openSettings(); 1`); await wait(500);
+  await js(`const i=document.querySelector('#stName'); i.value='杰哥'; i.dispatchEvent(new Event('change')); 1`); await wait(800);
+  console.log('T hello', await js(`document.querySelector('#hello').textContent`), 'nick', S().nick, 'name', S().name);
+  fs.writeFileSync(path.join(dir, 'h1.png'), (await win.webContents.capturePage()).toPNG());
+  API['cloud/bind']({ uid: 'me', name: '黃杰', role: 'admin' }); send({ kind: 'refresh' }); await wait(600);
+  console.log('T after relogin', await js(`document.querySelector('#hello').textContent`));
   quitting = true; app.exit(0);
 }
