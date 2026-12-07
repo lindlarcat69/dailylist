@@ -1,0 +1,347 @@
+// 主畫面：載入與事件、帳號與雲端同步、成員管理（最後載入：會開始跑）
+// 這幾個檔案依序載入、共用同一個全域範圍（見 index.html 最下面）
+/* ── 載入與事件 ── */
+async function load(){
+  const r = await api('/api/state'); if (!r || !r.view) return;
+  S = r; applyLook(); render(); noticeInbox();
+}
+/* ── 帳號與雲端同步 ── */
+const CS = { state:'off', pushing:false, again:false, started:false };
+function syncLabel(){
+  if (!S || !S.cloud) return '';
+  if (S.cloud.localOnly || !S.cloud.uid) return '';
+  return { ok:'☁ 已同步', saving:'☁ 同步中…', off:'☁ 離線', error:'☁ 同步失敗' }[CS.state.split(':')[0]] || '';
+}
+function setSync(st){ CS.state = st; if (S) $('#syncL').textContent = syncLabel(); }
+async function pushNow(){
+  if (!window.Cloud || !Cloud.current()) return;
+  if (CS.pushing){ CS.again=true; return; }
+  CS.pushing=true; setSync('saving');
+  try{
+    const p = await api('/api/cloud/payload');
+    const rev = (p.rev||0)+1;
+    await Cloud.push({ ...p.payload, rev }, p.device);
+    await api('/api/cloud/pushed', { rev, hash:p.hash });
+    setSync('ok');
+  }catch(e){ setSync('error'); console.error(e); }
+  CS.pushing=false;
+  if (CS.again){ CS.again=false; pushNow(); }
+}
+async function cloudStart(){
+  const m = Cloud.current(); if (!m) return;
+  const bind = { uid:m.uid, name:m.name, role:m.role||'member' };
+  if (CS.remember !== undefined) bind.remember = CS.remember;
+  await api('/api/cloud/bind', bind);
+  try{
+    const remote = await Cloud.startSync();
+    const local = await api('/api/cloud/payload');
+    if (!local.rev) setTimeout(()=>maybeTeamIntro(m.uid), 2500);   // 這台電腦第一次登入這個帳號：介紹團隊功能
+    const localCount = (local.payload.tasks||[]).length, remoteCount = (remote && remote.tasks||[]).length;
+    if (!remote) await pushNow();                                   // 雲端還沒有：把這台電腦的資料搬上去
+    else if (!local.rev && localCount && remoteCount){              // 這台第一次登入，兩邊都有資料：問要怎麼辦
+      const how = await askFirstSync(localCount, remoteCount);
+      await api('/api/cloud/backup');
+      if (how==='merge'){ await api('/api/cloud/apply',{data:remote, mode:'merge', dedupe:true}); await pushNow(); }
+      else if (how==='local'){ await api('/api/cloud/apply',{data:{...local.payload, rev:remote.rev||0}, mode:'replace'}); await api('/api/cloud/touch'); await pushNow(); }
+      else await api('/api/cloud/apply',{data:remote, mode:'replace'});
+    }
+    else if (local.dirty){ if ((remote.rev||0) > local.rev) await api('/api/cloud/apply',{data:remote, mode:'merge'}); await pushNow(); }
+    else await api('/api/cloud/apply',{data:remote, mode:'replace'});
+    CS.started=true; setSync('ok');
+  }catch(e){ console.error(e); setSync('off'); }
+  startAsgWatch(); startNotesWatch(); startStockWatch(); startPrefs();
+  await load();
+  reportHealth();
+}
+/* 回報版本、最後上線和最近的錯誤（只有錯誤訊息，不含清單內容），給管理者在「成員管理」看 */
+let healthT = null;
+async function reportHealth(){
+  clearTimeout(healthT); healthT = setTimeout(reportHealth, 10*60*1000);
+  autoBackup();
+  if (!window.Cloud || !Cloud.current()) return;
+  try { const h = await api('/api/health/get');
+    try { h.info.bg = await Cloud.myBgBytes(); } catch(e){}
+    await Cloud.reportHealth('pc', h.info, h.errs); if (h.errs.length) await api('/api/health/ack', { n: h.errs.length }); }
+  catch(e){ console.warn('回報狀態：', e); }
+  // 管理者：一天看一次雲端空間，用到 80% 跳卡片提醒
+  try {
+    const c = Cloud.current(); if (c.role!=='admin' || !NT.loaded) return;
+    const last = +localStorage.getItem('useChk')||0; if (Date.now()-last < 864e5) return;
+    localStorage.setItem('useChk', Date.now());
+    HL = await Cloud.listHealth(); USE = await cloudUsage();
+    if (USE.total/QUOTA >= .8) api('/api/info/card', { tag:'☁ 雲端空間快滿了', name:`用了 ${Math.round(USE.total/QUOTA*100)}%（約 ${mb(USE.total)}／1 GB）`, label:'可以清掉舊便籤的圖片或背景圖片。齒輪 › 管理成員 看得到細節' });
+  } catch(e){ console.warn('雲端空間：', e); }
+}
+if (window.Cloud){
+  Cloud.on({
+    onRemote: async d => { const local = await api('/api/cloud/payload');
+      await api('/api/cloud/apply', { data:d, mode: local.dirty ? 'merge' : 'replace' });
+      if (local.dirty) pushNow(); load(); },
+    onStatus: st => setSync(st),
+  });
+  window.addEventListener('online', () => { if (Cloud.current()) { if (!CS.started) cloudStart(); else pushNow(); } });
+  window.addEventListener('offline', () => setSync('off'));
+}
+function askFirstSync(nLocal, nRemote){
+  return new Promise(res => {
+    modal(`<div class="ct">☁ 這台電腦和雲端都有資料</div>
+      <div class="cs">這台電腦上有 <b>${nLocal}</b> 件任務，雲端上有 <b>${nRemote}</b> 件。<br>要怎麼處理？（不管選哪個，這台電腦原本的資料都會先備份）</div>
+      <button class="opt on" data-h="merge"><b>兩邊合併（建議）</b><span>兩邊的任務都留著，名稱和頻率一樣的只留一個</span></button>
+      <button class="opt" data-h="local"><b>用這台電腦的</b><span>雲端改成跟這台一樣（例如：這台是你主要用的電腦）</span></button>
+      <button class="opt" data-h="remote"><b>用雲端的</b><span>這台電腦改成跟雲端一樣</span></button>
+      <button class="btn pri" id="fsGo" style="flex:none;height:46px">確定</button>`);
+    let h='merge';
+    $('#card').querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{ h=b.dataset.h; $('#card').querySelectorAll('[data-h]').forEach(x=>x.classList.toggle('on',x===b)); });
+    $('#fsGo').onclick=()=>{ closeModal(); res(h); };
+  });
+}
+function openLogin(msg){
+  modal(`<div class="login-logo">✓</div>
+    <div class="ct">登入每日工作清單</div>
+    <div class="cs">用你的名字和生日登入</div>
+    <div><span class="lab">名字</span><input class="inp" id="lgN" placeholder="例如：王小明" value="${esc((S&&S.cloud&&S.cloud.lastName)||'')}"></div>
+    <div><span class="lab">生日（8 碼）</span><input class="inp" id="lgB" inputmode="numeric" maxlength="8" placeholder="例如：19860312"></div>
+    <label class="cb" style="justify-content:center"><input type="checkbox" id="lgR" checked> 記住我（下次打開自動登入）</label>
+    <div class="err" id="lgE">${esc(msg||'')}</div>
+    <button class="btn pri" id="lgGo" style="flex:none;height:46px">登入</button>
+    <button class="btn" id="lgLocal" style="flex:none;height:38px;background:transparent;font-size:.87rem">先不登入，只用這台電腦</button>`);
+  const go = async () => {
+    const n=$('#lgN').value, b=$('#lgB').value.trim(), btn=$('#lgGo'); CS.remember=$('#lgR').checked;
+    btn.disabled=true; btn.textContent='登入中…'; $('#lgE').textContent='';
+    try { await Cloud.login(n,b,CS.remember); closeModal(); await afterLogin(); }
+    catch(e){
+      if (e.bootstrap){ btn.disabled=false; btn.textContent='登入'; return askBootstrap(n,b,CS.remember); }
+      $('#lgE').textContent=e.message; btn.disabled=false; btn.textContent='登入';
+    }
+  };
+  $('#lgGo').onclick=go;
+  $('#lgB').onkeydown=e=>{ if(e.key==='Enter') go(); };
+  $('#lgLocal').onclick=async()=>{ await api('/api/cloud/localOnly'); closeModal(); await load(); afterReady(); };
+  setTimeout(()=>{ const n=$('#lgN'); (n && n.value ? $('#lgB') : n).focus(); }, 300);
+}
+function askBootstrap(n,b,remember){
+  modal(`<div class="ct">建立管理者帳號</div>
+    <div class="cs">系統裡還沒有任何帳號。<br>要用「${esc(n)}」和這個生日建立<b>第一個帳號（管理者）</b>嗎？<br>之後其他人的帳號由管理者新增。</div>
+    <div class="err" id="bsE"></div>
+    <button class="btn pri" id="bsGo" style="flex:none;height:46px">建立，我是管理者</button>
+    <button class="btn" id="bsNo" style="flex:none;height:38px;background:transparent">返回</button>`);
+  $('#bsNo').onclick=()=>openLogin();
+  $('#bsGo').onclick=async()=>{ const btn=$('#bsGo'); btn.disabled=true; btn.textContent='建立中…';
+    try{ await Cloud.createAdmin(n,b,remember!==false); closeModal(); toast('管理者帳號建好了！'); await afterLogin(); }
+    catch(e){ $('#bsE').textContent=e.message; btn.disabled=false; btn.textContent='建立，我是管理者'; } };
+}
+async function afterLogin(){ await cloudStart(); afterReady(); }
+let readyDone=false;
+async function afterReady(){
+  if (readyDone) return; readyDone=true;
+  await load();
+  await showWhatsNew();
+  if (!S.firstRun && !S.learn.asked) await askLearn();
+  if (S.firstRun) openWelcome();
+  else { const st = await api('/api/startup'); if (st.swipe){ if (S.collapsed) await expand(); openSwipe(st.swipe); } else checkPromote(); }
+}
+async function doLogout(){
+  if (!confirmTwice('stLogout','確定登出？這台電腦上的清單會清掉，資料都還在雲端')) return;
+  await pushNow().catch(()=>{});
+  await Cloud.logout(); await api('/api/cloud/unbind'); readyDone=false; CS.started=false; setSync('off');
+  closeSheet(); await load(); openLogin('已登出');
+}
+function confirmTwice(id, text){ const b=$('#'+id); if (b.dataset.sure==='1') return true; b.dataset.sure='1'; b.textContent=text; setTimeout(()=>{ if(b){ b.dataset.sure=''; } }, 5000); return false; }
+
+/* 手機傳來的（收件匣） */
+let lastInbox = null;
+function noticeInbox(){
+  const ids = (S.inbox||[]).map(x=>x.id);
+  if (lastInbox){ const nw = (S.inbox||[]).filter(x=>!lastInbox.includes(x.id));
+    if (nw.length){ toast(`📱 手機傳來 ${nw.length} 則：${nw[0].text.slice(0,20)}`); if (window.Notification && Notification.permission!=='denied') try{ new Notification('📱 手機傳來新紀錄', { body: nw[0].text }); }catch(e){} } }
+  lastInbox = ids;
+}
+function openInbox(){
+  const list = S.inbox||[];
+  sheet('手機傳來的', list.length ? list.map(x=>`<div class="inb"><div class="hint">${esc(x.atLabel||'')}</div><div class="t">${esc(x.text)}</div>
+    <div class="acts"><button class="mini pri" data-ib="${x.id}" data-as="quick">加到便利貼</button><button class="mini" data-ib="${x.id}" data-as="task">變成任務…</button><button class="mini" data-ib="${x.id}" data-as="del" style="color:#8A2F17">刪掉</button></div></div>`).join('')
+    : '<div class="hint">都處理完了</div>', '');
+  $('#shB').querySelectorAll('[data-ib]').forEach(b=>b.onclick=async()=>{
+    const as=b.dataset.as, r=await api('/api/inbox/take',{id:b.dataset.ib, as});
+    await load();
+    if (as==='task' && r.ok){ openEditor(null); ED._qa=r.text; drawEditor(); quickFill(); return; }
+    toast(as==='quick'?'加到便利貼了':'刪掉了');
+    if ((S.inbox||[]).length) openInbox(); else closeSheet();
+  });
+}
+const PHONE_URL = 'https://lindlarcat69.github.io/dailylist/';
+function openPhone(){
+  let qr=''; try{ qr = window.QR ? '' : ''; }catch(e){}
+  sheet('在手機上用', `
+    <div class="cs" style="text-align:left">手機也能看今天的事、打勾、隨手記。記下來的會傳到這台電腦，跳出來讓你確認。<b>iPhone、Android 都可以</b>，不用下載 App。</div>
+    <div class="qrbox" id="qr"></div>
+    <div class="hint" style="text-align:center">用手機相機掃這個，或打開：<br><b style="user-select:text">${PHONE_URL}</b></div>
+    <div><span class="lab">登入</span><div class="hint">用跟電腦一樣的名字和 8 碼生日。</div></div>
+    <div><span class="lab">iPhone：放到主畫面</span><div class="hint">1. 用 <b>Safari</b> 打開　2. 按下面中間的「分享」　3. 選「加入主畫面」<br>
+      想要小工具按鈕：打開「捷徑」App →「＋」→ 加「打開 URL」，網址填 ${PHONE_URL}?add=1 → 命名「記一筆」→ 主畫面長按 →「＋」→ 選「捷徑」小工具。</div></div>
+    <div><span class="lab">Android：放到主畫面</span><div class="hint">用 <b>Chrome</b> 打開 → 右上角「⋮」→「加到主畫面」或「安裝應用程式」。</div></div>`, '');
+  if (window.QR) window.QR(PHONE_URL).then(svg=>{ const el=$('#qr'); if (el) el.innerHTML=svg; });
+}
+
+/* 指派任務 */
+const MEMBERS = { list:null, at:0 };
+async function loadMembers(){
+  if (MEMBERS.list && Date.now()-MEMBERS.at < 5*60*1000) return MEMBERS.list;
+  try { MEMBERS.list = await Cloud.listMembers(); MEMBERS.at=Date.now(); }
+  catch(e){ MEMBERS.list = MEMBERS.list || []; toast('讀不到成員名單：'+e.message,true); }
+  if (ED && Array.isArray(ED._to) && $('#edBody')) drawEditor();
+  return MEMBERS.list;
+}
+function startAsgWatch(){
+  const m = window.Cloud && Cloud.current(); if (!m) return;
+  Cloud.watchAssignments(async x => {
+    const r = await api('/api/asg/sync', { ...x, uid:m.uid });
+    for (const p of (r.push||[])) Cloud.setAsgStatus(p.id, p.occ, p.s).catch(()=>{});
+    for (const p of (r.pruneAsg||[])) Cloud.pruneAsg(p.id, p.paths).catch(()=>{});
+    for (const f of (r.fresh||[])) toast(`📋 ${f.from} 指派給你：${f.name}`);
+    if ($('#sheet').classList.contains('on') && $('#asgBody')) { await load(); drawAssign(); }
+  }, err => console.warn('指派：', err));
+}
+function openAssign(){
+  sheet('👤 我指派的任務', '<div id="asgBody" style="display:flex;flex-direction:column;gap:10px"></div>', '<button class="btn pri" id="asgNew">＋ 指派新任務</button>');
+  $('#asgNew').onclick=()=>{ openEditor(null); ED._to=[]; loadMembers(); drawEditor(); };
+  drawAssign();
+}
+function drawAssign(){
+  const list = S.sent||[], box=$('#asgBody'); if (!box) return;
+  const st = { done:'✓', wait:'⏳', late:'⚠' };
+  box.innerHTML = (list.length ? list.map(a=>{ const late=a.people.some(p=>p.state==='late'), dn=a.people.filter(p=>p.state==='done').length;
+    return `<div class="asc ${late?'late':''}"><div class="an">${esc(a.name)}</div>
+      <div class="hint">${esc(a.freq)}${a.remind?`　⏰ ${a.remind==='day'?'當天':esc(a.remind)}`:''}${a.due?`　截止 ${esc(a.due)}`:''}</div>
+      ${a.last?`<div class="hint">${esc(a.lastLabel)}：完成 ${dn}/${a.people.length}${a.next?`　下一次 ${esc(a.next)}`:''}</div>
+      <div class="ppl">${a.people.map(p=>`<span class="pp ${p.state}" title="${p.state==='done'?esc(p.at)+' 完成':p.state==='late'?'逾時還沒完成':'還沒完成'}">${st[p.state]} ${esc(p.name)}${p.state==='done'&&p.at?` <small>${esc(p.at.split(' ')[1]||'')}</small>`:''}</span>`).join('')}</div>`
+      : `<div class="hint">還沒到時間${a.next?`，第一次是 ${esc(a.next)}`:''}</div><div class="ppl">${a.people.map(p=>`<span class="pp">${esc(p.name)}</span>`).join('')}</div>`}
+      <div class="acts"><button class="sb" data-ae="${a.id}">修改</button><button class="sb" data-ad="${a.id}" style="color:#8A2F17">刪除</button></div></div>`; }).join('')
+    : `<div class="hint" style="text-align:center;padding:18px 0">還沒有指派任何任務。<br>按下面「＋ 指派新任務」，或在新增任務時選「👥 指派給別人」。</div>`)
+    + `<div class="hint">✓ 完成　⏳ 還沒做　⚠ 過了截止時間還沒做。指派給你的任務，會直接出現在你的清單裡，標著 👤 和指派人的名字。</div>`;
+  box.querySelectorAll('[data-ae]').forEach(b=>b.onclick=()=>{ const a=list.find(x=>x.id===b.dataset.ae); if(!a) return;
+    openEditor({ ...blankTask(), ...a.task, id:'', _asgId:a.id, _to:[...a.to] }); loadMembers(); });
+  box.querySelectorAll('[data-ad]').forEach(b=>b.onclick=async()=>{
+    if (b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='確定刪除？'; return; }
+    try{ await Cloud.unassign(b.dataset.ad); toast('已刪除，大家的清單上也會拿掉'); }catch(e){ toast('刪不掉：'+e.message,true); } });
+}
+$('#bAsg').onclick=openAssign;
+
+/* 成員管理（管理者） */
+let MBX = '', HL = {}, MBE = '', USE = null;
+/* ☁ 雲端空間：免費方案 1 GB。圖片佔大部分，文字資料很小 */
+const QUOTA = 1024**3;
+const mb = n => n >= 1024**3 ? (n/1024**3).toFixed(2)+' GB' : (n/1024**2).toFixed(n < 10*1024**2 ? 1 : 0)+' MB';
+async function cloudUsage(){
+  const img = await Cloud.imgUsage();
+  let bg = 0, bgN = 0; for (const h of Object.values(HL)) if (h.pc && h.pc.bg) { bg += h.pc.bg.bytes||0; bgN += h.pc.bg.n||0; }
+  const text = ((NT.list||[]).length*3 + (STK||[]).length*4 + Object.keys(HL).length*30) * 1024;   // 便籤、庫存、每人清單：粗估
+  return { img, bg, bgN, text, total: img.bytes + bg + text, at: Date.now() };
+}
+async function drawUsage(){
+  const el = $('#mbUse'); if (!el) return;
+  try { if (!USE || Date.now()-USE.at > 10*60*1000) USE = await cloudUsage(); } catch(e){ el.innerHTML = `<div class="hint">雲端空間讀不到：${esc(e.message)}</div>`; return; }
+  const p = USE.total / QUOTA, pc = Math.max(1, Math.round(p*100));
+  el.innerHTML = `<div class="qa use ${p>=.8?'bad':p>=.6?'amb':''}"><div class="set"><div>☁ 雲端空間（免費方案 1 GB）<small>約 ${mb(USE.total)}，用了 ${pc}%${p>=.8?'・快滿了，可以清掉舊便籤的圖片或背景圖片':p>=.6?'・用了一半以上，留意一下':''}</small></div></div>
+    <div class="bar"><i style="width:${Math.min(100,pc)}%"></i></div>
+    <div class="hint">便籤圖片 ${USE.img.n} 張 ${mb(USE.img.bytes)}・背景圖片 ${USE.bgN} 張 ${mb(USE.bg)}・文字資料約 ${mb(USE.text)}<br>是估計值；背景圖片只算到已經更新到新版、打開過清單的人。</div></div>`;
+}
+const verNum = v => String(v||'').split('.').map(Number).reduce((a,x)=>a*1000+(x||0),0);
+function agoText(iso){ const m = Math.round((Date.now()-new Date(iso))/60000); if (!(m>=0)) return ''; if (m<2) return '剛剛'; if (m<60) return m+' 分鐘前'; const h=Math.round(m/60); if (h<24) return h+' 小時前'; return Math.round(h/24)+' 天前'; }
+function healthLine(m, h){
+  if (!h) return `<div class="hl"><span class="hint">還沒有回報（他更新到 4.12 以後打開清單就會出現）</span></div>`;
+  const pc = h.pc, web = h.web, errs = [...(pc&&pc.errs||[]).map(x=>({...x,k:'pc'})), ...(web&&web.errs||[]).map(x=>({...x,k:'web'}))];
+  const old = pc && verNum(pc.ver) < verNum(S.version);
+  const stale = pc && Date.now()-new Date(pc.at) > 3*864e5;
+  return `<div class="hl">
+    ${pc?`<span class="${old?'bad':''}" title="${esc(pc.os||'')}">💻 v${esc(pc.ver)}${pc.portable?'（免安裝版）':''}${old?' ・舊版':''}</span><span class="${stale?'bad':''}">最後上線 ${agoText(pc.at)}</span>`:'<span>💻 沒有用電腦版</span>'}
+    ${web?`<span>📱 ${agoText(web.at)}</span>`:''}
+    ${errs.length?`<button class="sb errb" data-me="${m.uid}">⚠ ${errs.length} 筆錯誤</button>`:''}</div>
+    ${MBE===m.uid&&errs.length?`<div class="qa errlist">${errs.map(e=>`<div><b>${esc(new Date(e.t).toLocaleString('zh-TW',{hour12:false}))}</b> ${e.k==='web'?'📱':'💻'} ${esc(e.m)}</div>`).join('')}
+      <div style="display:flex;gap:6px;justify-content:flex-end"><button class="mini" data-mecopy="${m.uid}">複製（貼給 Claude 看）</button><button class="mini" data-meclr="${m.uid}">清除</button></div></div>`:''}`;
+}
+async function openMembers(){
+  sheet('管理成員', '<div id="mbBody" style="display:flex;flex-direction:column;gap:8px"><div class="hint">讀取中…</div></div>', '');
+  drawMembers();
+}
+async function drawMembers(){
+  let list=[];
+  try { list = await Cloud.listMembers(); } catch(e){ $('#mbBody').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
+  try { HL = await Cloud.listHealth(); } catch(e){ HL = {}; }
+  const meId = Cloud.current() && Cloud.current().uid;
+  $('#mbBody').innerHTML = `
+    <div class="qa"><span class="lab">新增成員</span>
+      <select class="inp" id="mbS">${Cloud.SITES.map(x=>`<option value="${x}" ${x===Cloud.site()?'selected':''}>${x==='其他'?'其他（不屬於任何據點）':x+'據點'}</option>`).join('')}</select>
+      <input class="inp" id="mbN" placeholder="名字，例如：王小明">
+      <input class="inp" id="mbB" inputmode="numeric" maxlength="8" placeholder="生日 8 碼，例如：19860312（也是他的密碼）">
+      <label class="cb"><input type="checkbox" id="mbA"> 也設成管理者（可以新增、停用別人）</label>
+      <button class="mini pri" id="mbGo">新增</button><div class="err" id="mbE" style="text-align:left"></div></div>
+    <div id="mbUse"></div>
+    <span class="lab" style="margin:4px 0 0">目前 ${list.length} 人</span>
+    ${list.map((m,i)=>`${i===0||list[i-1].site!==m.site?`<span class="lab" style="margin:6px 0 0">${esc(m.site||'其他')}</span>`:''}<div class="mrow ${m.active===false?'off':''}"><span class="mn">${esc(m.name)}</span>
+      <select class="sb" data-ms="${m.uid}" style="height:30px;border:none" title="改據點">${Cloud.SITES.map(x=>`<option ${x===(m.site||'其他')?'selected':''}>${x}</option>`).join('')}</select>
+      ${m.role==='admin'?'<span class="tag">管理者</span>':`<button class="sb" data-mx="${m.uid}" title="另外也看得到哪些據點">${(m.sites||[]).length?'也看：'+esc(m.sites.join('、')):'＋據點'}</button>`}${m.active===false?'<span class="tag" style="background:#FBE3DC;color:#8A2F17">已停用</span>':''}
+      ${m.uid===meId?'<span class="hint">（你）</span>':`<button class="sb" data-mt="${m.uid}" data-on="${m.active!==false?'0':'1'}">${m.active!==false?'停用':'恢復'}</button>`}</div>
+      ${healthLine(m, HL[m.uid])}
+      ${MBX===m.uid?`<div class="qa" style="padding:10px 12px"><span class="hint">${esc(m.name)} 的主據點是 ${esc(m.site||'其他')}，另外也看得到（可以複選）：</span>
+        <div class="chips">${Cloud.SITES.filter(x=>x!=='其他'&&x!==m.site).map(x=>`<button class="chip ${(m.sites||[]).includes(x)?'on':''}" data-mxs="${m.uid}" data-site="${x}">${x}</button>`).join('')}</div>
+        <span class="hint">看得到＝那個據點的便籤白板和庫存表，他都能看、能改。</span></div>`:''}`).join('')}
+    <div class="hint">登入方式：名字＋8 碼生日。停用的人登不進來，資料會保留，可以隨時恢復。<br>「＋據點」：讓他另外也看得到其他據點的便籤和庫存（例如林口的人也會去青山）。改了之後，他重開清單才會生效。</div>`;
+  drawUsage();
+  $('#mbGo').onclick=async()=>{ const b=$('#mbGo'); b.disabled=true; b.textContent='新增中…'; $('#mbE').textContent='';
+    try{ await Cloud.addMember($('#mbN').value, $('#mbB').value.trim(), $('#mbA').checked?'admin':'member', $('#mbS').value); toast('新增好了'); drawMembers(); }
+    catch(e){ $('#mbE').textContent=e.message; b.disabled=false; b.textContent='新增'; } };
+  $('#mbBody').querySelectorAll('[data-ms]').forEach(sel=>sel.onchange=async()=>{
+    try{ await Cloud.setMember(sel.dataset.ms,{site:sel.value}); toast('已改成 '+sel.value); drawMembers(); }catch(e){ toast(e.message,true); } });
+  $('#mbBody').querySelectorAll('[data-mx]').forEach(b=>b.onclick=()=>{ MBX = MBX===b.dataset.mx ? '' : b.dataset.mx; drawMembers(); });
+  $('#mbBody').querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>{ MBE = MBE===b.dataset.me ? '' : b.dataset.me; drawMembers(); });
+  $('#mbBody').querySelectorAll('[data-mecopy]').forEach(b=>b.onclick=()=>{ const h=HL[b.dataset.mecopy]||{}, m=list.find(x=>x.uid===b.dataset.mecopy);
+    const t=[`${m.name}（${h.pc?'v'+h.pc.ver+' '+(h.pc.os||''):'沒有電腦版'}）`, ...[...(h.pc&&h.pc.errs||[]),...(h.web&&h.web.errs||[])].map(e=>`[${new Date(e.t).toLocaleString('zh-TW',{hour12:false})}] ${e.m}`)].join('\n');
+    navigator.clipboard.writeText(t).then(()=>toast('複製好了')); });
+  $('#mbBody').querySelectorAll('[data-meclr]').forEach(b=>b.onclick=async()=>{ try{ const h=HL[b.dataset.meclr]||{}; if (h.pc) await Cloud.clearHealthErrs(b.dataset.meclr,'pc'); if (h.web) await Cloud.clearHealthErrs(b.dataset.meclr,'web'); MBE=''; drawMembers(); }catch(e){ toast(e.message,true); } });
+  $('#mbBody').querySelectorAll('[data-mxs]').forEach(b=>b.onclick=async()=>{
+    const m = list.find(x=>x.uid===b.dataset.mxs), x = b.dataset.site, cur = m.sites||[];
+    const sites = cur.includes(x) ? cur.filter(y=>y!==x) : [...cur, x];
+    try{ await Cloud.setMember(m.uid,{sites}); toast(sites.length?`${m.name} 也看得到：${sites.join('、')}`:`${m.name} 只看得到 ${m.site}`); drawMembers(); }catch(e){ toast(e.message,true); } });
+  $('#mbBody').querySelectorAll('[data-mt]').forEach(b=>b.onclick=async()=>{
+    try{ await Cloud.setMember(b.dataset.mt,{active:b.dataset.on==='1'}); drawMembers(); }catch(e){ toast(e.message,true); } });
+}
+
+window.dl.onEvent(async e => {
+  if (e.kind==='syncNeeded') pushNow();
+  if (e.kind==='boardWant') pushBoard();
+  if (e.kind==='prefsDirty') pushPrefs();
+  if (e.kind==='rpc') doRpc(e);
+  if (e.kind==='asgStatus' && window.Cloud && Cloud.current()) Cloud.setAsgStatus(e.id, e.occ, e.s).catch(err=>console.warn(err));
+  if (e.kind==='updating'){ if (document.body.classList.contains('collapsed')) await expand();
+    modal(`<div class="ct">⬇ 正在更新到 v${esc(e.version)}</div><div class="cs">下載好會自動重新打開，大約一分鐘，不用做任何事</div>
+      <div class="bar" style="margin:4px 0"><i id="upBar" style="width:2%"></i></div><div class="hint" id="upPct" style="text-align:center">準備下載…</div>`); }
+  if (e.kind==='updatingProgress'){ const b=$('#upBar'); if (b){ b.style.width=e.percent+'%'; $('#upPct').textContent=`已下載 ${e.percent}%`; } }
+  if (e.kind==='updatingRestart'){ const p=$('#upPct'); if (p) p.textContent='下載完成，馬上重新打開…'; const b=$('#upBar'); if (b) b.style.width='100%'; }
+  if (e.kind==='updatingFailed'){ if ($('#upBar')){ closeModal(); toast('這次更新沒成功，下次打開會再試', true); } }
+  if (e.kind==='update') toast(`新版本 ${e.version} 已經下載好了，下次打開清單會自動更新（也可以到齒輪按「立刻更新」）`);
+  if (e.kind==='swipe'){ await expand(); openSwipe(e); }
+  if (e.kind==='remind'){ await expand(); openRemind(e.task); load(); }
+  if (e.kind==='refresh') load();
+  if (e.kind==='newday'){ await load(); checkPromote(); }
+  if (e.kind==='expand') expand();
+  if (e.kind==='collapse') collapse();
+  if (e.kind==='add'){ await expand(); openEditor(null); }
+  if (e.kind==='msg') toast(e.text, e.bad);
+});
+(async function start(){
+  await load();
+  if (!S) return;
+  if (S.collapsed){ document.body.classList.add('collapsed'); $('#panel').classList.add('away'); }
+  if (S.firstRun && S.collapsed) await expand();
+  if (!window.Cloud || S.cloud.localOnly){ afterReady(); }
+  else {
+    const m = await Cloud.ready();
+    if (m && !m.offline) { await cloudStart(); afterReady(); }
+    else if (m && m.offline) { setSync('off'); afterReady(); }      // 之前登入過、現在沒網路：先用這台的資料
+    else if (S.cloud.uid && S.cloud.remember === false) { await api('/api/cloud/unbind'); await load(); if (S.collapsed) await expand(); openLogin(); }
+    else if (S.cloud.uid) { afterReady(); setTimeout(()=>toast('登入過期了，請到齒輪重新登入，才能同步', true), 2500); }
+    else { if (S.collapsed) await expand(); openLogin(); }
+  }
+  setInterval(()=>{ if (!$('#sheet').classList.contains('on')) load(); }, 60000);
+})();

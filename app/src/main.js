@@ -1249,6 +1249,7 @@ const API = {
     return { list: out };
   },
   notify(b) { notify(b.title || '', b.body || ''); return { ok: true }; },
+  'info/card'(b) { infoCard(b.tag || '', b.name || '', b.label || ''); return { ok: true }; },
   // 個人設定同步
   'prefs/payload'() { return prefsPayload(); },
   'prefs/pushed'(b) { D.prefsSig = prefsSigOf(prefsPayload()); D.prefsReady = true; D.prefsReset = false; D.prefsMerge = false; prefsApplying = true; try { save(); } finally { prefsApplying = false; } return { ok: true }; },
@@ -1451,25 +1452,13 @@ else {
     setupUpdater();
     setInterval(tick, 15000);
     setTimeout(tick, 3000);
-    if (process.env.DL_SHOT) runShots(process.env.DL_SHOT);
+    // 開發測試用：自動截圖（腳本在 test/ 資料夾，不會打包進安裝檔）
+    if (process.env.DL_SHOT) {
+      try { require(process.env.DL_SHOT_SCRIPT || path.join(__dirname, '..', 'test', 'shots.js'))(process.env.DL_SHOT, {
+        app, fs, path, API, logError, mkTask, openBoard, DATA_DIR, get win() { return win; }, get boardWin() { return boardWin; }, get D() { return D; },
+        quit() { quitting = true; app.exit(0); } }); } catch (e) { console.log('截圖腳本：', e); }
+    }
   });
   app.on('window-all-closed', () => {});
   app.on('before-quit', () => { quitting = true; if (LEARN) LEARN.stopWatch(); });
-}
-
-// 開發測試用：自動截圖
-async function runShots(dir) {
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  await wait(3000);
-  const W = win.webContents, js = c => W.executeJavaScript(c);
-  win.setSize(420, 980); await wait(300);
-  await js(`(() => { const ago = m => new Date(Date.now() - m*60000).toISOString();
-    Cloud.current = () => ({ uid: 'me', name: '黃杰', role: 'admin' });
-    Cloud.listMembers = async () => [{ uid: 'me', name: '黃杰', site: '林口', role: 'admin', active: true }, { uid: 'a', name: '王小明', site: '林口', role: 'member', active: true }, { uid: 'b', name: '陳美玲', site: '崇光', role: 'member', active: true }];
-    Cloud.listHealth = async () => ({ me: { pc: { ver: S.version, at: ago(1), os: 'Windows 10', errs: [] }, web: { at: ago(200) } },
-      a: { pc: { ver: '4.10.1', at: ago(60*24*4), os: 'Windows 10', errs: [{ t: ago(60*24*4), m: '更新：spawn EPERM' }, { t: ago(60*24*4+3), m: '學習模式：spawn EPERM' }] } } });
-    closeModal&&closeModal(); openMembers(); return 1; })()`); await wait(1200);
-  await js(`document.querySelector('[data-me=a]').click(); 1`); await wait(1000);
-  fs.writeFileSync(path.join(dir, 'm1.png'), (await win.capturePage()).toPNG());
-  quitting = true; app.exit(0);
 }

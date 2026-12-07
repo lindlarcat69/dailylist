@@ -7,6 +7,7 @@ import {
 import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
   writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath, runTransaction,
+  getAggregateFromServer, count, sum,
 } from 'firebase/firestore';
 import * as SL from './stocklib.js';
 const planTried = new Set();
@@ -254,7 +255,22 @@ const Cloud = {
   },
   async savePrefs(p, dev) { await setDoc(doc(db, 'prefs', me.uid), { s: p.s || {}, k: p.k || '', bgs: p.bgs || [], dev: dev || '', at: new Date().toISOString() }); },
   async getBg(h) { const d = await getDoc(doc(db, 'bgimg', me.uid + '_' + h)); return d.exists() ? d.data() : null; },
-  async saveBg(h, n, data) { await setDoc(doc(db, 'bgimg', me.uid + '_' + h), { owner: me.uid, n, d: data }); },
+  async saveBg(h, n, data) { await setDoc(doc(db, 'bgimg', me.uid + '_' + h), { owner: me.uid, n, d: data, b: (data || '').length }); },
+  /** 自己的背景圖片在雲端佔多少 */
+  async myBgBytes() {
+    const q = query(collection(db, 'bgimg'), where('owner', '==', me.uid));
+    const a = (await getAggregateFromServer(q, { n: count(), s: sum('b') })).data();
+    return { n: a.n, bytes: a.s ? a.s : a.n * 300 * 1024 };   // 4.13 以前上傳的沒記大小：每張用 300KB 估
+  },
+  /** 管理者：便籤圖片在雲端佔多少（舊的沒記大小，縮圖用 40KB、原圖用 400KB 估） */
+  async imgUsage() {
+    const one = async (c, guess) => { const col = collection(db, c);
+      const a = (await getAggregateFromServer(col, { n: count(), s: sum('b') })).data();
+      const k = (await getAggregateFromServer(query(col, where('b', '>', 0)), { n: count() })).data().n;
+      return { n: a.n, bytes: (a.s || 0) + (a.n - k) * guess }; };
+    const t = await one('noteimg', 40 * 1024), f = await one('noteimgfull', 400 * 1024);
+    return { n: f.n, bytes: t.bytes + f.bytes };
+  },
   async delBg(h) { try { await deleteDoc(doc(db, 'bgimg', me.uid + '_' + h)); } catch (e) {} },
 
   // ───── 庫存表（各據點分開）─────
@@ -342,8 +358,8 @@ const Cloud = {
   /** 便條圖片：小圖（貼在便條上）和大圖（點開看）分開存，打開白板只要下載小圖 */
   async noteImgPut(scope, t, d) {
     const id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-    await setDoc(doc(db, 'noteimg', id), { scope, t, owner: me.uid });
-    await setDoc(doc(db, 'noteimgfull', id), { scope, d, owner: me.uid });
+    await setDoc(doc(db, 'noteimg', id), { scope, t, owner: me.uid, b: (t || '').length });
+    await setDoc(doc(db, 'noteimgfull', id), { scope, d, owner: me.uid, b: (d || '').length });
     return id;
   },
   async noteImgGet(id, full) { const x = await getDoc(doc(db, full ? 'noteimgfull' : 'noteimg', id)); return x.exists() ? (full ? x.data().d : x.data().t) : ''; },

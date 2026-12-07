@@ -895,12 +895,13 @@ function apply(x){
 }
 window.dl.onEvent(e => {
   if (e.kind === 'notes') apply(e);
-  if (e.kind === 'prefill') openEditor({ title: e.note.title || '', scope: ui.board });
+  if (e.kind === 'prefill') { if (e.note && e.note.mode === 'stock') { const b = document.querySelector('[data-m=stock]'); if (b && ui.mode !== 'stock') b.click(); } else openEditor({ title: e.note.title || '', scope: ui.board }); }
 });
 api('board/init').then(x => {
   apply(x);
   if (B.me) { const mine = B.me.site; if (!isAdmin() && false) ui.board = mine; }
-  if (x.prefill) openEditor({ title: x.prefill.title || '', scope: ui.board });
+  if (x.prefill && x.prefill.mode === 'stock') { const b = document.querySelector('[data-m=stock]'); if (b) b.click(); }
+  else if (x.prefill) openEditor({ title: x.prefill.title || '', scope: ui.board });
   setTimeout(() => { if (!B.me) $('#wait').textContent = '請先在清單登入，便籤才看得到'; }, 4000);
 });
 window.__board = { openStock, openStockNew, drawStock, apply, get ui(){ return ui; }, uiRef: ui, openNote, openEditor, drawDrawer, B: () => B };

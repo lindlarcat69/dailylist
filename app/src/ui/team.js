@@ -1,0 +1,115 @@
+// 主畫面：據點便籤、全部任務、學習模式
+// 這幾個檔案依序載入、共用同一個全域範圍（見 index.html 最下面）
+/* ── 據點便籤 ── */
+const NT = { list:[], fresh:new Set(), seen:(()=>{ try{ return JSON.parse(localStorage.getItem('noteSeen')||'{}'); }catch(e){ return {}; } })() };
+function myUid(){ const m = window.Cloud && Cloud.current(); return m ? m.uid : ''; }
+function noteChanged(n){ const u=myUid(); return n.author===u && n.updatedBy && n.updatedBy!==u && !n.deleted && (n.updated||'') > (NT.seen[n.id]||n.created||''); }
+function noteDot(){ const d=$('#noteDot'); if (d) d.style.display = NT.list.some(noteChanged) ? 'block' : 'none'; }
+function startNotesWatch(){
+  if (!(window.Cloud && Cloud.current())) return;
+  Cloud.watchNotes(list => {
+    NT.list = list; NT.loaded = true;
+    const cut = Date.now() - 30*864e5;
+    for (const n of list) if (n.deleted && n.deletedAt && new Date(n.deletedAt).getTime() < cut) { for (const i of (n.imgs||[])) Cloud.noteImgDel(i); Cloud.purgeNote(n.id).catch(()=>{}); }
+    noteDot();
+    pushBoard();
+    // 別人改了我寫的便條 → Windows 通知（每次修改只通知一次）
+    let nf = {}; try { nf = JSON.parse(localStorage.getItem('noteNotified')||'{}'); } catch(e){}
+    const first = !localStorage.getItem('noteNotified');
+    for (const n of list) if (noteChanged(n) && nf[n.id] !== n.updated) { nf[n.id] = n.updated; if (!first) api('/api/notify', { title: `✏ ${n.updatedByName} 修改了你的便條`, body: n.title }); }
+    try { localStorage.setItem('noteNotified', JSON.stringify(nf)); } catch(e){}
+  }, err => console.warn('便籤：', err));
+}
+function pushBoard(){
+  const m = window.Cloud && Cloud.current(); if (!m) return;
+  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
+}
+// 庫存表：聽雲端，交給主程式（提醒到期）和白板
+let STK = [];
+function startStockWatch(){
+  if (!(window.Cloud && Cloud.current())) return;
+  Cloud.watchStock(list => {
+    STK = list; STKOK = true;
+    Cloud.autoPlans(list);
+    const cut = Date.now() - 30*864e5;
+    for (const it of list) if (it.deleted && it.deletedAt && new Date(it.deletedAt).getTime() < cut) Cloud.stockPurge(it.id).catch(()=>{});
+    pushBoard();
+  }, err => console.warn('庫存：', err));
+}
+setInterval(() => { if (window.Cloud && Cloud.current() && STK.length) Cloud.autoPlans(STK); }, 10*60*1000);
+function openBoard(prefill){
+  NT.fresh = new Set(NT.list.filter(noteChanged).map(n=>n.id));
+  for (const n of NT.list) if (NT.fresh.has(n.id)) NT.seen[n.id] = n.updated;
+  try{ localStorage.setItem('noteSeen', JSON.stringify(NT.seen)); }catch(e){}
+  noteDot(); pushBoard();
+  api('/api/board/open', { prefill: prefill||null });
+}
+// 白板視窗要做的雲端動作，由這裡（已登入）代為執行
+const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash','noteImgPut','noteImgGet','noteImgCopy','noteImgDel'];
+async function doRpc(e){
+  let res;
+  try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }
+  catch(err){ res = { ok:false, msg: err.message||String(err) }; }
+  api('/api/rpc/result', { id:e.id, res });
+}
+$('#bNote').onclick = () => openBoard();
+
+/* ── 📋 全部任務 ── */
+const ALLG = [['daily','每天'],['weekly','每週／隔週'],['monthly','每月'],['monthend','月底'],['yearly','每年'],['once','有期限'],['asg','別人指派給我的']];
+async function openAll(){
+  const r = await api('/api/tasks/all'), list = r.list || [];
+  sheet(`📋 全部任務（${list.length}）`, `<input class="inp" id="alQ" placeholder="🔍 找任務" style="margin-bottom:4px"><div id="alB"></div>
+    <div class="hint" style="margin-top:10px">點一下可以編輯。別人指派的只能看，要改請找指派的人。已經完成的「有期限」任務不會列在這裡。</div>`, '');
+  const draw = q => {
+    q = (q||'').trim().toLowerCase();
+    const f = list.filter(t => !q || (t.name + ' ' + t.note + ' ' + t.freqLabel).toLowerCase().includes(q));
+    $('#alB').innerHTML = ALLG.map(([k, l]) => {
+      const g = f.filter(t => k === 'asg' ? (t.asg && !t.self) : !(t.asg && !t.self) && t.freq === k).sort((a, b) => (a.next || '9').localeCompare(b.next || '9'));
+      if (!g.length) return '';
+      return `<div class="at-g">${l}<span style="font-weight:400">${g.length}</span></div>` + g.map(t => `<div class="at" data-at="${esc(t.id)}">
+        <div class="an"><b>${esc(t.name)}</b><small>${esc(t.freqLabel)}${t.remind ? `・⏰ ${t.remind === 'day' ? '當天' : esc(t.remind)}` : ''}${t.due ? `・${esc(t.due)} 前` : ''}${t.asg && !t.self ? `・👤 ${esc(t.from)}` : ''}${t.open ? '・📂' : ''}</small></div>
+        <div class="nx ${t.nextLabel === '今天' ? 'today' : ''}">${t.next ? (t.nextLabel === '今天' ? '今天' : '下次 ' + esc(t.nextLabel)) : ''}</div></div>`).join('');
+    }).join('') || `<div class="empty" style="padding:24px 0">${q ? '找不到' : '還沒有任務，按右上角 ＋ 新增'}</div>`;
+    $('#alB').querySelectorAll('[data-at]').forEach(el => el.onclick = () => {
+      const t = list.find(x => x.id === el.dataset.at);
+      if (t.asg) return toast(t.self ? '這是你指派的，到右上角 👤 裡修改' : `這是 ${t.from} 指派給你的，只有他能改`);
+      const full = S.tasks.find(x => x.id === t.id); if (full) openEditor(full); else toast('找不到這個任務', true);
+    });
+  };
+  draw(''); $('#alQ').oninput = e => draw(e.target.value); setTimeout(() => $('#alQ').focus(), 200);
+}
+
+/* ── 學習模式 ── */
+function askLearn(){
+  modal(`<div class="ct">🔍 學習模式</div>
+    <div class="cs" style="text-align:left;line-height:1.75">清單會在旁邊<b>觀察你用了哪些檔案</b>，慢慢學會每件事通常要開哪個檔。<br>
+      之後你用完那個檔案，右下角會跳一張小卡問你：<b>「做完了嗎？」</b>往右滑就打勾。</div>
+    <div class="tip" style="text-align:left"><span>🔒</span><span>它只看兩樣東西：<b>最上層視窗的標題</b>和<b>最近開過的檔案名稱</b>，不看檔案內容、不打字、不截圖。<br>
+      學到的東西<b>只存在這台電腦</b>，不會上傳。雲端只會同步「打勾了沒」，跟平常一樣。</span></div>
+    <div class="set"><div>開啟學習模式<small>隨時可以在齒輪裡關掉，或清掉學到的東西</small></div>${sw('alOn', true)}</div>
+    <button class="btn pri" id="alGo" style="flex:none;height:46px">好，開始</button>`);
+  return new Promise(res => $('#alGo').onclick = async () => {
+    const on = $('#alOn').checked; await api('/api/learn/ack',{on}); closeModal(); await load();
+    toast(on ? '學習模式開始了，標題下面會看到「🔍 學習中」' : '好的，學習模式先不開。想用的時候到齒輪打開'); res();
+  });
+}
+async function openLearn(){
+  const r = await api('/api/learn/view');
+  const list = r.list.filter(x=>x.sig.length||x.cand.length||x.n);
+  sheet('🔍 學習模式', `<div id="lrBody" style="display:flex;flex-direction:column;gap:10px">
+    <div class="set"><div>學習模式${r.on?'：開啟中':'：關閉'}<small>${!r.win?'（只有 Windows 電腦能偵測）':r.on?(r.blocked?'這台電腦的安全設定不讓清單讀取視窗標題，只用「最近開啟的檔案」學習':'在背景觀察你用了哪些檔案'):'不會觀察，也不會跳出「做完了嗎」'}</small></div>${sw('lrOn', r.on)}</div>
+    <div class="hint">怎麼學：你每次打勾時，它會記下前 30 分鐘用過的檔案。同一個檔案出現兩次以上，就變成這件事的「線索」。有設定「打開」檔案的，一開始就有線索。之後你用完線索裡的檔案 2 分鐘，就會問你做完了沒。</div>
+    ${list.length ? list.map(x=>`<div class="lk"><div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-weight:600">${esc(x.name)}</b><span class="hint">學過 ${x.n} 次</span></div>
+      <div>${x.sig.length ? x.sig.map(k=>`<span class="kc">${k.from==='action'?'📂':'✓'} ${esc(k.label)}${k.from==='learn'?`<button data-fg="${esc(x.id)}" data-k="${esc(k.k)}" title="這個不準，忘掉">×</button>`:''}</span>`).join('') : '<span class="hint">還沒有線索</span>'}
+        ${x.cand.map(k=>`<span class="kc cand" title="再出現一次就會變成線索">觀察中：${esc(k.label)}（${k.c} 次）</span>`).join('')}</div>
+      ${x.sig.length?`<label class="cb" style="font-size:.85rem"><input type="checkbox" data-au="${esc(x.id)}" ${x.auto?'checked':''}> 偵測到就直接打勾（不用問我）</label>`:''}</div>`).join('')
+      : `<div class="hint" style="text-align:center;padding:14px 0">${r.on?'還沒學到東西。照平常一樣做事、打勾，幾天後這裡就會出現。':'學習模式關閉中。'}</div>`}
+    <div class="hint">📂＝你設定的「打開」檔案　✓＝學到的線索　按 × 可以叫它忘掉不準的線索。</div>
+    <button class="mini" id="lrClr" style="color:#8A2F17">清掉所有學到的東西</button></div>`, '');
+  $('#lrOn').onchange=async ev=>{ if (!r.asked) await api('/api/learn/ack',{on:ev.target.checked}); else await api('/api/settings',{learn:ev.target.checked}); await load(); openLearn(); };
+  document.querySelectorAll('[data-fg]').forEach(b=>b.onclick=async()=>{ await api('/api/learn/forget',{id:b.dataset.fg,k:b.dataset.k}); openLearn(); });
+  document.querySelectorAll('[data-au]').forEach(c=>c.onchange=async()=>{ await api('/api/learn/auto',{id:c.dataset.au,on:c.checked}); toast(c.checked?'之後偵測到會直接幫你打勾，並通知你':'之後偵測到會先問你'); });
+  $('#lrClr').onclick=async()=>{ const b=$('#lrClr'); if (b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='確定全部清掉？'; return; } await api('/api/learn/clear'); toast('已清掉'); openLearn(); };
+}
+$('#lrn').onclick=()=>openLearn();
+
