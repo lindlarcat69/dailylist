@@ -78,7 +78,7 @@ function todayItems(U) {
       if (dd && dd > d) { if (ap == null || (dd - d) / 864e5 <= ap) out.today.push({ t, occ, done, label: `${mdw(dd)} 前` }); else out.later++; continue; }
       out.today.push({ t, occ, done, label: dd && dd < d ? '已過期限' : '今天' });
     } else if (isDue(t, d) && !has(U, 'skipped', t.id, ds)) {
-      out.today.push({ t, occ: ds, done: has(U, 'done', t.id, ds), label: t.remind ? '⏰ ' + t.remind : '', overdue: has(U, 'overdue', t.id, ds) });
+      out.today.push({ t, occ: ds, done: has(U, 'done', t.id, ds), label: t.remind ? '⏰ ' + (t.remind === 'day' ? '當天提醒' : t.remind) : '', overdue: has(U, 'overdue', t.id, ds) });
     }
   }
   // 別人指派給我的
@@ -90,7 +90,7 @@ function todayItems(U) {
       if (dd > d && ap != null && (dd - d) / 864e5 > ap) { out.later++; continue; }
       if (dd < d && (mine[occ] || {}).s === 'done') continue;
       label = dd > d ? `${mdw(dd)} 前` : dd < d ? '已過期限' : '今天';
-    } else if (isDue(t, d)) { occ = ds; label = t.remind ? '⏰ ' + t.remind : ''; } else continue;
+    } else if (isDue(t, d)) { occ = ds; label = t.remind ? '⏰ ' + (t.remind === 'day' ? '當天提醒' : t.remind) : ''; } else continue;
     if (has(U, 'skipped', id, occ)) continue;
     const done = (mine[occ] || {}).s === 'done' || has(U, 'done', id, occ);
     out.today.push({ t: { ...t, id }, asg: a.id, occ, done, from: a.from === me.uid ? '' : a.fromName, label: (t.due ? `${t.due} 前　` : '') + label,

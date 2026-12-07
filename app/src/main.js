@@ -662,7 +662,7 @@ function tick() {
       }
       const key = t.id + '|' + occ, st = alarmState(key);
       const isDueDay = t.freq !== 'once' || t.date === ds;
-      const due = isDueDay ? hm2min(t.due) : null, rem = hm2min(t.remind);
+      const due = isDueDay ? hm2min(t.due) : null, rem = t.remind === 'day' ? (isDueDay ? 0 : null) : hm2min(t.remind);   // 「當天」＝那天一開電腦就提醒
       // 1. 過了截止時間：變成逾時
       if (due != null && nowMin >= due + 1) {
         if (!st.overdue) {
@@ -1395,16 +1395,14 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  const ds = n => d2s(addDays(today(), n));
-  const stock = [{ id: 's1', name: '凍番茄', spec: '1kg/包', unit: '包', zone: 'frozen', site: '林口', batches: [{ id: 'b1', in: ds(0), qty: 3, exp: ds(1) }, { id: 'b2', in: ds(1), qty: 2, exp: ds(30) }] },
-                 { id: 's2', name: '冷凍水餃', unit: '箱', zone: 'frozen', site: '林口', batches: [{ id: 'b3', in: ds(-10), qty: 1, exp: ds(-1), a1: true }] },
-                 { id: 's3', name: '崇光的東西', unit: '包', zone: 'dry', site: '崇光', batches: [{ id: 'b4', in: ds(0), qty: 1, exp: ds(1) }] }];
-  API['board/notes']({ notes: [], stock, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口', '崇光'] });
-  await wait(1500);
-  console.log('T alarms', [...ALARMS.values()].map(c => `${c.phase}:${c.name}:${c.stage}`).join(' | '));
-  fs.writeFileSync(path.join(dir, 'a1.png'), (await alarmWin.webContents.capturePage()).toPNG());
-  // 別人回答了 → 卡片消失
-  stock[0].batches[0].a1 = true; API['board/notes']({ notes: [], stock, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: [] });
-  console.log('T after other answered', [...ALARMS.keys()].join(','));
+  const wdx = (today().getDay() + 6) % 7;
+  D.tasks.push({ note: '', monthday: 1, date: '', action: blankAction(), id: 'w1', name: '印下週體溫表', freq: 'weekly', days: [wdx], interval: 1, created: '2025-01-01', remind: 'day', due: '' });
+  D.tasks.push({ note: '', monthday: 1, date: '', action: blankAction(), id: 'w2', name: '別天的事', freq: 'weekly', days: [(wdx + 1) % 7], interval: 1, created: '2025-01-01', remind: 'day', due: '' });
+  save(); tick(); await wait(1500);
+  console.log('T alarms', [...ALARMS.values()].map(c => c.name + ':' + c.remind).join(','));
+  if (alarmWin) fs.writeFileSync(path.join(dir, 'd1.png'), (await alarmWin.webContents.capturePage()).toPNG());
+  send({ kind: 'refresh' }); await wait(500);
+  await win.webContents.executeJavaScript(`closeModal(); openEditor(S.tasks.find(x=>x.id==='w1')); 1`); await wait(600);
+  fs.writeFileSync(path.join(dir, 'd2.png'), (await win.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }

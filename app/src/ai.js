@@ -43,6 +43,7 @@ function ruleParse(text, base) {
     if (!m[1] && h >= 1 && h <= 6) h += 12;
     if (!(h >= 0 && h < 24)) return false; r.remind = `${pad(h)}:${pad(mi)}`;
   });
+  if (/當天(就)?(要)?提醒|當天跳出來|當天通知/.test(text) && !r.remind) { r.remind = 'day'; }
   // 只說「下午」「早上」沒講幾點 → 給個預設提醒時間
   if (!r.remind && !r.due) take(/(早上|上午|中午|下午|傍晚|晚上)/, m => { r.remind = { '早上': '08:00', '上午': '09:00', '中午': '12:00', '下午': '13:00', '傍晚': '17:00', '晚上': '18:00' }[m[1]]; });
   // 週期

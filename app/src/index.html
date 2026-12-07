@@ -435,7 +435,7 @@ function taskHtml(it, sec){
   if (it.skipped && !it.done) pills.unshift(`<span class="pill">${it.carriedTo?'移到明天':'今天不用'}</span>`);
   if (it.overdue) pills.unshift(`<span class="pill late">已逾時</span>`);
   if (it.asg && !it.self) pills.unshift(`<span class="pill asg">👤 ${esc(it.from)}</span>`);
-  if (it.remind) pills.push(`<span>⏰ ${esc(it.remind)}</span>`);
+  if (it.remind) pills.push(`<span>⏰ ${it.remind==='day'?'當天提醒':esc(it.remind)}</span>`);
   if (it.due) pills.push(`<span>截止 ${esc(it.due)}</span>`);
   if (it.snooze) pills.push(`<span>🔔 ${esc(it.snooze.slice(5).replace('T',' ').replace('-','/'))}</span>`);
   if (it.actionLabel) pills.push(`<span>${esc(it.actionLabel)}</span>`);
@@ -535,18 +535,18 @@ function nextNth(e){
 /* 時間選單：時＋分，預設整點 */
 function timePick(id, val, allowNone){
   const noneLabel = id==='edD' ? '不設定' : '不提醒';
-  const [h,m] = (val||'').split(':');
+  const isDay = val==='day', [h,m] = isDay ? ['',''] : (val||'').split(':');
   const hours=[]; for(let i=6;i<=22;i++) hours.push(i);
   if (h && !hours.includes(+h)) hours.push(+h), hours.sort((a,b)=>a-b);
   const mins=['00','10','15','20','30','40','45','50']; if (m && !mins.includes(m)) mins.push(m), mins.sort();
   const lab = x => x<12 ? `上午 ${x} 點` : x===12 ? '中午 12 點' : `下午 ${x-12} 點`;
-  return `<div class="line"><select class="inp" id="${id}H" style="flex:1.4">${allowNone?`<option value="">${noneLabel}</option>`:''}${hours.map(x=>`<option value="${x}" ${h!==undefined&&h!==''&&+h===x?'selected':''}>${lab(x)}</option>`).join('')}</select>
-    <select class="inp" id="${id}M" style="flex:1" ${val?'':'disabled'}>${mins.map(x=>`<option value="${x}" ${(m||'00')===x?'selected':''}>${x} 分</option>`).join('')}</select></div>`;
+  return `<div class="line"><select class="inp" id="${id}H" style="flex:1.4">${allowNone?`<option value="">${noneLabel}</option>`:''}${id==='edR'?`<option value="day" ${isDay?'selected':''}>📅 當天一開就提醒</option>`:''}${hours.map(x=>`<option value="${x}" ${h!==undefined&&h!==''&&+h===x?'selected':''}>${lab(x)}</option>`).join('')}</select>
+    <select class="inp" id="${id}M" style="flex:1" ${val&&!isDay?'':'disabled'}>${mins.map(x=>`<option value="${x}" ${(m||'00')===x?'selected':''}>${x} 分</option>`).join('')}</select></div>`;
 }
 function bindTimePick(id, cb){
   const H=$('#'+id+'H'), M=$('#'+id+'M');
-  const fire=()=>{ if(!H.value){ M.disabled=true; cb(''); } else { M.disabled=false; cb(`${pad(+H.value)}:${M.value}`); } };
-  H.onchange=()=>{ if(H.value) M.value='00'; fire(); }; M.onchange=fire;
+  const fire=()=>{ if(!H.value){ M.disabled=true; cb(''); } else if(H.value==='day'){ M.disabled=true; cb('day'); } else { M.disabled=false; cb(`${pad(+H.value)}:${M.value}`); } };
+  H.onchange=()=>{ if(H.value && H.value!=='day') M.value='00'; fire(); }; M.onchange=fire;
 }
 function tokenChips(p){
   if(!p) return '<span class="hint">還沒有設定</span>';
@@ -1392,7 +1392,7 @@ function drawAssign(){
   const st = { done:'✓', wait:'⏳', late:'⚠' };
   box.innerHTML = (list.length ? list.map(a=>{ const late=a.people.some(p=>p.state==='late'), dn=a.people.filter(p=>p.state==='done').length;
     return `<div class="asc ${late?'late':''}"><div class="an">${esc(a.name)}</div>
-      <div class="hint">${esc(a.freq)}${a.remind?`　⏰ ${esc(a.remind)}`:''}${a.due?`　截止 ${esc(a.due)}`:''}</div>
+      <div class="hint">${esc(a.freq)}${a.remind?`　⏰ ${a.remind==='day'?'當天':esc(a.remind)}`:''}${a.due?`　截止 ${esc(a.due)}`:''}</div>
       ${a.last?`<div class="hint">${esc(a.lastLabel)}：完成 ${dn}/${a.people.length}${a.next?`　下一次 ${esc(a.next)}`:''}</div>
       <div class="ppl">${a.people.map(p=>`<span class="pp ${p.state}" title="${p.state==='done'?esc(p.at)+' 完成':p.state==='late'?'逾時還沒完成':'還沒完成'}">${st[p.state]} ${esc(p.name)}${p.state==='done'&&p.at?` <small>${esc(p.at.split(' ')[1]||'')}</small>`:''}</span>`).join('')}</div>`
       : `<div class="hint">還沒到時間${a.next?`，第一次是 ${esc(a.next)}`:''}</div><div class="ppl">${a.people.map(p=>`<span class="pp">${esc(p.name)}</span>`).join('')}</div>`}

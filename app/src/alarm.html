@@ -65,7 +65,7 @@ function label(c){
   if (c.phase==='detect') return { tag:'🔍 看起來你做完了？', l:'還沒', r:'做完了', sl:'還沒', sr:'打勾', hint:`剛剛用完「${esc(c.label||'')}」。往右滑：打勾　往左滑：還沒做完` };
   if (c.phase==='overdue') return { tag:'⏰ 已逾時，還沒完成', l:'知道了', r:'已經完成', sl:'知道了', sr:'完成', hint:`截止時間 ${c.due} 已經過了。往右滑：其實做完了　往左滑：知道了` };
   if (c.phase==='final') return { tag:`⚠ 最後提醒・${c.due} 前`, l:'稍後提醒…', r:'完成了', sl:'稍後', sr:'完成', hint:'往左滑：選多久後再提醒，或先不要吵我　往右滑：完成' };
-  return { tag:`🔔 提醒${c.remind?'・'+c.remind:''}`, l:'稍後提醒…', r:'完成了', sl:'稍後', sr:'完成', hint:`往左滑：選多久後再提醒，或先不要吵我　往右滑：完成${c.due?`（${c.due} 前要完成）`:''}` };
+  return { tag:`🔔 提醒${c.remind?'・'+(c.remind==='day'?'今天要做':c.remind):''}`, l:'稍後提醒…', r:'完成了', sl:'稍後', sr:'完成', hint:`往左滑：選多久後再提醒，或先不要吵我　往右滑：完成${c.due?`（${c.due} 前要完成）`:''}` };
 }
 function draw(){
   const c = list[0]; if (!c) { $('#stack').innerHTML=''; return; }
