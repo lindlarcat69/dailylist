@@ -1430,16 +1430,15 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  D.firstRun = false; D.cloud.localOnly = true;
-  const T = (id, name, o) => ({ note: '', monthday: 1, date: '', remind: '', due: '', action: blankAction(), id, name, days: [], interval: 1, created: '2025-01-01', ...o });
-  D.tasks.push(T('t1', '日食材比對', { freq: 'daily', days: [0,1,2,3,4], remind: '09:00' }),
-    T('t2', '印下週體溫表', { freq: 'weekly', days: [3], remind: 'day' }),
-    T('t3', '理頭髮', { freq: 'monthly', monthMode: 'nth', nths: [1], nthWds: [3] }),
-    T('t4', '月底盤點', { freq: 'monthend', due: '16:00' }),
-    T('t5', '健康檢查', { freq: 'yearly', yearMonth: 3, monthday: 15 }),
-    T('t6', '評鑑扣點整理', { freq: 'once', date: d2s(addDays(today(), 3)), appearDays: 0, due: '17:00' }));
-  save(); send({ kind: 'refresh' }); await wait(800);
-  await win.webContents.executeJavaScript(`closeModal(); document.querySelector('[data-a=all]').click(); 1`); await wait(800);
-  fs.writeFileSync(path.join(dir, 'all.png'), (await win.webContents.capturePage()).toPNG());
+  D.firstRun = false; D.cloud.localOnly = true; D.cloud.uid = 'me'; D.learnAsked = 'x'; S().width = 300; S().name = '黃杰';
+  save(); if (win) win.setBounds(expandedBounds()); send({ kind: 'refresh' }); await wait(800);
+  const js = c => win.webContents.executeJavaScript(c);
+  await js(`closeModal(); 1`); await wait(300);
+  fs.writeFileSync(path.join(dir, 'hd1.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 330, height: 130 })).toPNG());
+  S().nick = '申留一二三四五六七八九十全世界最棒'; save(); send({ kind: 'refresh' }); await wait(1200);
+  fs.writeFileSync(path.join(dir, 'hd2.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 330, height: 130 })).toPNG());
+  await wait(3500);
+  fs.writeFileSync(path.join(dir, 'hd3.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 330, height: 130 })).toPNG());
+  console.log('T marq', await js(`document.querySelector('#hello').className + ' ' + getComputedStyle(document.querySelector('#hello')).getPropertyValue('--mq')`));
   quitting = true; app.exit(0);
 }
