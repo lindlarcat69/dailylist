@@ -261,8 +261,11 @@ function buildView() {
     } else {
       for (let i = 0; i < 7; i++) {
         const x = addDays(mon, i);
-        if (isDue(t, x) && !has('skipped', t.id, d2s(x)))
-          week.push(item(t, d2s(x), { dateLabel: mdw(x), isToday: sameDay(x, d), past: x < d, sortKey: d2s(x) }));
+        if (!isDue(t, x) || has('skipped', t.id, d2s(x))) continue;
+        // 設定「當天才出現／提前幾天出現」的：還沒到時間先收在「之後才出現」
+        const ap = t.appearDays, left = daysBetween(d, x);
+        if (ap != null && ap !== '' && left > +ap && !has('done', t.id, d2s(x))) { later.push(item(t, d2s(x), { left, dateLabel: mdw(x), showOn: mdw(addDays(x, -(+ap))) })); continue; }
+        week.push(item(t, d2s(x), { dateLabel: mdw(x), isToday: sameDay(x, d), past: x < d, sortKey: d2s(x) }));
       }
     }
   }
@@ -1430,15 +1433,13 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  D.firstRun = false; D.cloud.localOnly = true; D.cloud.uid = 'me'; D.learnAsked = 'x'; S().width = 300; S().name = '黃杰';
-  save(); if (win) win.setBounds(expandedBounds()); send({ kind: 'refresh' }); await wait(800);
-  const js = c => win.webContents.executeJavaScript(c);
-  await js(`closeModal(); 1`); await wait(300);
-  fs.writeFileSync(path.join(dir, 'hd1.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 330, height: 130 })).toPNG());
-  S().nick = '申留一二三四五六七八九十全世界最棒'; save(); send({ kind: 'refresh' }); await wait(1200);
-  fs.writeFileSync(path.join(dir, 'hd2.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 330, height: 130 })).toPNG());
-  await wait(3500);
-  fs.writeFileSync(path.join(dir, 'hd3.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 330, height: 130 })).toPNG());
-  console.log('T marq', await js(`document.querySelector('#hello').className + ' ' + getComputedStyle(document.querySelector('#hello')).getPropertyValue('--mq')`));
+  D.firstRun = false; D.cloud.localOnly = true;
+  const wdx = (today().getDay() + 6) % 7, later = (wdx + 3) % 7;
+  const T = (id, name, o) => ({ note: '', monthday: 1, date: '', remind: '', due: '', action: blankAction(), id, name, days: [], interval: 1, created: '2025-01-01', freq: 'weekly', ...o });
+  D.tasks.push(T('w1', '印下週體溫表（當天才出現）', { days: [later], appearDays: 0 }), T('w2', '整週顯示的', { days: [later] }), T('w3', '提前 1 天', { days: [(wdx + 1) % 7], appearDays: 1 }));
+  save(); send({ kind: 'refresh' }); await wait(800);
+  const v = buildView(); console.log('T', v.sections.map(s => s.key + ':' + s.items.map(i => i.name).join('/')).join(' | '));
+  await win.webContents.executeJavaScript(`closeModal(); ui.openSec.add('later'); render(); openEditor(S.tasks.find(x=>x.id==='w1')); 1`); await wait(700);
+  fs.writeFileSync(path.join(dir, 'ap.png'), (await win.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }

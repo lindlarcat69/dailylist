@@ -608,6 +608,12 @@ function drawEditor(){
     ${ap==='pre'?`<div class="chips" style="margin-top:8px">${[1,2,3,5,7,14].map(n=>`<button class="chip ${+e.appearDays===n?'on':''}" data-apn="${n}">${n} 天前</button>`).join('')}</div>`:''}
     <div class="hint" style="margin-top:6px">${ap==='now'?'從現在開始放在「有期限」，每天倒數。':ap==='day'?'平常收在最下面「之後才出現」，到了那天才跳出來（有設提醒時間會準時通知）。':`期限前 ${e.appearDays} 天才放進清單。`}</div></div>`;
   }
+  if (['weekly','monthly','yearly','monthend'].includes(e.freq)) {
+    const ap = (e.appearDays==null || e.appearDays==='') ? 'now' : +e.appearDays===0 ? 'day' : 'pre';
+    freqExtra += `<div><span class="lab">什麼時候出現在清單上</span><div class="seg" id="edAp"><button data-ap="now" class="${ap==='now'?'on':''}">這週就顯示</button><button data-ap="day" class="${ap==='day'?'on':''}">當天才出現</button><button data-ap="pre" class="${ap==='pre'?'on':''}">提前幾天</button></div>
+    ${ap==='pre'?`<div class="chips" style="margin-top:8px">${[1,2,3].map(n=>`<button class="chip ${+e.appearDays===n?'on':''}" data-apn="${n}">${n} 天前</button>`).join('')}</div>`:''}
+    <div class="hint" style="margin-top:6px">${ap==='now'?'那一週一開始就放在「本週其他」，可以先看到、提早做。':ap==='day'?'平常收在最下面「之後才出現」，到了那天才跳進清單（有設提醒時間會準時通知）。':`那天的前 ${e.appearDays} 天才放進清單。`}</div></div>`;
+  }
   let act='';
   if (a.mode==='file') act = `<div class="line"><input class="inp" id="edPath" placeholder="貼上檔案、資料夾或網址" value="${esc(a.path)}"><button class="mini" data-pick="file">選檔案</button><button class="mini" data-pick="folder">資料夾</button></div>
     <div class="line"><span class="hint" style="flex:1">網址也可以，直接貼上 https:// 開頭的連結</span><button class="mini" id="edTest" style="height:34px">找找看</button></div><div class="hint" id="edTestR"></div>`;
