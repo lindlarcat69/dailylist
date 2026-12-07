@@ -56,6 +56,16 @@ header{display:flex;align-items:center;gap:8px;padding:16px 14px 10px 18px}
 .bar{height:4px;margin:0 18px 6px;border-radius:4px;background:rgba(60,45,0,.08);overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:4px;transition:width .5s var(--ease)}
 #list{flex:1;overflow-y:auto;padding:4px 10px 10px}
+.allbtn{display:block;width:100%;margin:6px 0 4px;padding:10px;border-radius:12px;background:rgba(255,253,246,.5);border:1px dashed rgba(60,45,0,.2);color:var(--ink2);font-size:.86rem;cursor:pointer}
+.allbtn:hover{background:rgba(255,253,246,.85)}
+.at-g{font-size:.8rem;color:var(--ink3);font-weight:700;margin:12px 2px 4px;display:flex;gap:6px}
+.at{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:12px;background:#fff;border:1px solid rgba(60,45,0,.07);cursor:pointer;margin-bottom:6px}
+.at:hover{border-color:rgba(31,111,92,.35)}
+.at .an{flex:1;min-width:0}
+.at .an b{display:block;font-weight:600;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at .an small{color:var(--ink3);font-size:.76rem}
+.at .nx{font-size:.78rem;color:var(--accent);font-weight:600;white-space:nowrap;text-align:right}
+.at .nx.today{color:#fff;background:var(--accent);padding:1px 8px;border-radius:8px}
 #list::-webkit-scrollbar,.sheet-body::-webkit-scrollbar{width:6px}
 #list::-webkit-scrollbar-thumb,.sheet-body::-webkit-scrollbar-thumb{background:rgba(60,45,0,.15);border-radius:6px}
 footer{padding:8px 12px 12px;display:flex;flex-direction:column;gap:8px}
@@ -422,6 +432,7 @@ function render(){
     for (const it of items) body += taskHtml(it, sec.key);
     h += `<section class="sec ${open?'open':''}" data-sec="${sec.key}"><button class="sec-h" data-a="sec"><span class="t">${sec.title}</span><span class="c">${done}/${items.length}</span>${chev}</button><div class="fold"><div class="fi">${body}</div></div></section>`;
   }
+  h += `<button class="allbtn" data-a="all">📋 看全部任務（所有設過的事、下一次是哪天）</button>`;
   $('#list').innerHTML = h;
 }
 function taskHtml(it, sec){
@@ -452,6 +463,7 @@ function taskHtml(it, sec){
 $('#list').addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if(!b) return;
   const a=b.dataset.a;
+  if (a==='all') return openAll();
   if (a==='sec'){
     const sec=b.closest('.sec'), k=sec.dataset.sec;
     sec.classList.toggle('open'); sec.classList.contains('open')?ui.openSec.add(k):ui.openSec.delete(k);
@@ -1068,6 +1080,31 @@ async function doRpc(e){
   api('/api/rpc/result', { id:e.id, res });
 }
 $('#bNote').onclick = () => openBoard();
+
+/* ── 📋 全部任務 ── */
+const ALLG = [['daily','每天'],['weekly','每週／隔週'],['monthly','每月'],['monthend','月底'],['yearly','每年'],['once','有期限'],['asg','別人指派給我的']];
+async function openAll(){
+  const r = await api('/api/tasks/all'), list = r.list || [];
+  sheet(`📋 全部任務（${list.length}）`, `<input class="inp" id="alQ" placeholder="🔍 找任務" style="margin-bottom:4px"><div id="alB"></div>
+    <div class="hint" style="margin-top:10px">點一下可以編輯。別人指派的只能看，要改請找指派的人。已經完成的「有期限」任務不會列在這裡。</div>`, '');
+  const draw = q => {
+    q = (q||'').trim().toLowerCase();
+    const f = list.filter(t => !q || (t.name + ' ' + t.note + ' ' + t.freqLabel).toLowerCase().includes(q));
+    $('#alB').innerHTML = ALLG.map(([k, l]) => {
+      const g = f.filter(t => k === 'asg' ? (t.asg && !t.self) : !(t.asg && !t.self) && t.freq === k).sort((a, b) => (a.next || '9').localeCompare(b.next || '9'));
+      if (!g.length) return '';
+      return `<div class="at-g">${l}<span style="font-weight:400">${g.length}</span></div>` + g.map(t => `<div class="at" data-at="${esc(t.id)}">
+        <div class="an"><b>${esc(t.name)}</b><small>${esc(t.freqLabel)}${t.remind ? `・⏰ ${t.remind === 'day' ? '當天' : esc(t.remind)}` : ''}${t.due ? `・${esc(t.due)} 前` : ''}${t.asg && !t.self ? `・👤 ${esc(t.from)}` : ''}${t.open ? '・📂' : ''}</small></div>
+        <div class="nx ${t.nextLabel === '今天' ? 'today' : ''}">${t.next ? (t.nextLabel === '今天' ? '今天' : '下次 ' + esc(t.nextLabel)) : ''}</div></div>`).join('');
+    }).join('') || `<div class="empty" style="padding:24px 0">${q ? '找不到' : '還沒有任務，按右上角 ＋ 新增'}</div>`;
+    $('#alB').querySelectorAll('[data-at]').forEach(el => el.onclick = () => {
+      const t = list.find(x => x.id === el.dataset.at);
+      if (t.asg) return toast(t.self ? '這是你指派的，到右上角 👤 裡修改' : `這是 ${t.from} 指派給你的，只有他能改`);
+      const full = S.tasks.find(x => x.id === t.id); if (full) openEditor(full); else toast('找不到這個任務', true);
+    });
+  };
+  draw(''); $('#alQ').oninput = e => draw(e.target.value); setTimeout(() => $('#alQ').focus(), 200);
+}
 
 /* ── 學習模式 ── */
 function askLearn(){

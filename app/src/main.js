@@ -1235,6 +1235,24 @@ const API = {
     save(); return { ok: true, text: x.text };
   },
   'asg/sync'(b) { return asgSync(b); },
+  // 全部任務：每一件設過的事，和下一次是哪天
+  'tasks/all'() {
+    const d = today(), ds = d2s(d), out = [];
+    const nextOf = t => {
+      if (t.freq === 'once') return t.date || '';
+      for (let i = 0; i <= 400; i++) { const x = addDays(d, i), xs = d2s(x); if (isDue(t, x) && !(i === 0 && has('done', t.id, xs))) return xs; }
+      return '';
+    };
+    for (const t of allTasks()) {
+      if (t.quick) continue;
+      if (t.freq === 'once' && has('done', t.id, onceOcc(t))) continue;
+      const nx = nextOf(t), nd = nx ? s2d(nx) : null, left = nd ? Math.round((nd - d) / 864e5) : null;
+      out.push({ id: t.id, name: t.name, note: t.note || '', freq: t.freq, freqLabel: freqLabel(t), remind: t.remind || '', due: t.due || '',
+        next: nx, nextLabel: !nx ? '' : nx === ds ? '今天' : left === 1 ? '明天' : `${mdw(nd)}${left < 0 ? `（過了 ${-left} 天）` : left <= 14 ? `（${left} 天後）` : ''}`,
+        asg: !!t.asg, from: t.fromName || '', self: !!t.self, open: !!(t.action && t.action.mode && t.action.mode !== 'none'), appear: t.appearDays });
+    }
+    return { list: out };
+  },
   notify(b) { notify(b.title || '', b.body || ''); return { ok: true }; },
   // 個人設定同步
   'prefs/payload'() { return prefsPayload(); },
@@ -1412,13 +1430,16 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  API['cloud/bind']({ uid: 'me', name: '黃杰', role: 'admin' }); D.cloud.localOnly = false; D.firstRun = false; save(); send({ kind: 'refresh' }); await wait(800);
-  const js = c => win.webContents.executeJavaScript(c);
-  await js(`closeModal(); openSettings(); 1`); await wait(500);
-  await js(`const i=document.querySelector('#stName'); i.value='杰哥'; i.dispatchEvent(new Event('change')); 1`); await wait(800);
-  console.log('T hello', await js(`document.querySelector('#hello').textContent`), 'nick', S().nick, 'name', S().name);
-  fs.writeFileSync(path.join(dir, 'h1.png'), (await win.webContents.capturePage()).toPNG());
-  API['cloud/bind']({ uid: 'me', name: '黃杰', role: 'admin' }); send({ kind: 'refresh' }); await wait(600);
-  console.log('T after relogin', await js(`document.querySelector('#hello').textContent`));
+  D.firstRun = false; D.cloud.localOnly = true;
+  const T = (id, name, o) => ({ note: '', monthday: 1, date: '', remind: '', due: '', action: blankAction(), id, name, days: [], interval: 1, created: '2025-01-01', ...o });
+  D.tasks.push(T('t1', '日食材比對', { freq: 'daily', days: [0,1,2,3,4], remind: '09:00' }),
+    T('t2', '印下週體溫表', { freq: 'weekly', days: [3], remind: 'day' }),
+    T('t3', '理頭髮', { freq: 'monthly', monthMode: 'nth', nths: [1], nthWds: [3] }),
+    T('t4', '月底盤點', { freq: 'monthend', due: '16:00' }),
+    T('t5', '健康檢查', { freq: 'yearly', yearMonth: 3, monthday: 15 }),
+    T('t6', '評鑑扣點整理', { freq: 'once', date: d2s(addDays(today(), 3)), appearDays: 0, due: '17:00' }));
+  save(); send({ kind: 'refresh' }); await wait(800);
+  await win.webContents.executeJavaScript(`closeModal(); document.querySelector('[data-a=all]').click(); 1`); await wait(800);
+  fs.writeFileSync(path.join(dir, 'all.png'), (await win.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }
