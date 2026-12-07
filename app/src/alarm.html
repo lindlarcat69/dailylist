@@ -21,6 +21,7 @@ button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;backgrou
 .card.final{background:#FFF4DE;box-shadow:0 6px 22px rgba(120,60,0,.35),0 0 0 2px #E9B272}
 .card.overdue{background:#FDE7E1;box-shadow:0 6px 22px rgba(120,30,10,.35),0 0 0 2px #D9826A}
 .card.update{background:#EAF4EF;box-shadow:0 6px 22px rgba(20,70,50,.3),0 0 0 2px #7FB79E}
+.card.updfail{background:#FFF1DC;box-shadow:0 6px 22px rgba(120,60,0,.32),0 0 0 2px #E2A65B}
 .card.info{background:#EEF4FB;box-shadow:0 6px 22px rgba(20,50,90,.3),0 0 0 2px #9DBBDD}
 .card.stock{background:#FFF1DC;box-shadow:0 6px 22px rgba(120,60,0,.32),0 0 0 2px #E2A65B}
 .card.detect{background:#E8F1FB;box-shadow:0 6px 22px rgba(20,50,90,.32),0 0 0 2px #8FB3DA}
@@ -60,6 +61,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 let list = [], busy = false, snoozeMin = 10;
 const SNZ = [[5,'5 分'],[10,'10 分'],[15,'15 分'],[30,'30 分'],[60,'1 小時'],[120,'2 小時']];
 function label(c){
+  if (c.phase==='updfail') return { tag:'⚠ 自動更新沒成功', l:'晚點再說', r:'下載安裝', sl:'晚點', sr:'下載', sub:esc(c.label||''), hint:'往右滑：打開下載網址　往左滑：4 小時後再提醒' };
   if (c.phase==='info') return { tag:esc(c.tag||''), l:'打開清單', r:'知道了', sl:'打開', sr:'知道了', sub:esc(c.label||''), hint:'往右滑：知道了　往左滑：打開清單看看' };
   if (c.phase==='stock') return { tag:`📦 ${c.stage===2?'已到期':'快到期'}・${esc(c.site||'')}`, l:'還有', r:'用完了', sl:'還有', sr:'用完了', sub:esc(c.label||''),
     hint: c.stage===2 ? '往右滑：這批用完了（清掉）　往左滑：還有（不再提醒，卡片標紅色）' : '往右滑：這批用完了（清掉）　往左滑：還有（到期當天再問一次）' };
@@ -110,7 +112,7 @@ function draw(){
   function act(right){
     if (!right && (c.phase==='remind' || c.phase==='final')) return pick();
     if (busy) return; busy=true; setX(right?520:-520,true);
-    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : c.phase==='update' ? 'later' : c.phase==='stock' ? 'ack' : 'snooze');
+    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : c.phase==='update' ? 'later' : c.phase==='stock' ? 'ack' : c.phase==='updfail' ? 'later' : 'snooze');
     setTimeout(async()=>{ await window.dl.api('alarm/act',{key:c.key, act:a}); busy=false; }, 260);
   }
 }

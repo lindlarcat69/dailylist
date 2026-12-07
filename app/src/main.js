@@ -608,8 +608,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'updfail' ? '⚠ ' + card.name : card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'updfail' ? card.label : card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -937,8 +937,18 @@ function applyRemote(r, mode, dedupe) {
 // ───────── 自動更新（GitHub Releases） ─────────
 let updateReady = null;
 let startupWindow = true;   // 剛打開的這段時間發現新版：直接更新並自動重開
+// 自動安裝失敗保護：同一版試了 2 次還是沒裝上（常見是被防毒軟體擋住），就不再自動裝，改請使用者手動下載
+const UPD_URL = 'https://lindlarcat69.github.io/dailylist/update/DailyList-Setup.exe';
+const updTried = v => (D.updTry && D.updTry.v === v) ? D.updTry.n : 0;
+function markTry(v) { D.updTry = { v, n: updTried(v) + 1, at: Date.now(), from: VERSION }; logError(`自動更新：第 ${D.updTry.n} 次安裝 v${v}（目前 v${VERSION}）`); save(); }
+function updFailCard(v) {
+  const key = 'updfail|' + v; if (ALARMS.has(key) || Date.now() < updLater) return;
+  showAlarm({ key, id: '__updfail', occ: v, phase: 'updfail', name: `v${v} 要手動安裝一次`,
+    label: '自動更新沒裝上，可能被防毒軟體擋住了。往右滑會打開下載網址，下載完點兩下安裝就好。', note: '', remind: '', due: '', action: false });
+}
 function setupUpdater() {
   if (!autoUpdater || !app.isPackaged) return;
+  if (D.updTry && D.updTry.v === VERSION) { logError(`自動更新：v${VERSION} 安裝成功`); delete D.updTry; save(); }
   // 更新檔放在固定的網址（學校網路只要允許這一個網址，不會每版都換路徑）
   try { autoUpdater.setFeedURL({ provider: 'generic', url: 'https://lindlarcat69.github.io/dailylist/update' }); } catch (e) { logError('更新網址：' + e); }
   autoUpdater.autoDownload = true;
@@ -949,7 +959,9 @@ function setupUpdater() {
   autoUpdater.on('download-progress', p => { if (startupWindow) send({ kind: 'updatingProgress', percent: Math.round(p.percent || 0) }); });
   autoUpdater.on('update-downloaded', info => {
     updateReady = info.version;
+    if (updTried(info.version) >= 2) { send({ kind: 'updatingFailed' }); updFailCard(info.version); return; }
     if (startupWindow) {
+      markTry(info.version);
       send({ kind: 'updatingRestart', version: info.version });
       setTimeout(() => { quitting = true; save(); autoUpdater.quitAndInstall(true, true); }, 1500);
     } else { send({ kind: 'update', version: info.version }); askUpdate(); }
@@ -968,10 +980,11 @@ function setupUpdater() {
 let updLater = 0, updSoon = () => {};
 function askUpdate() {
   if (!updateReady || Date.now() < updLater) return;
+  if (updTried(updateReady) >= 2) return updFailCard(updateReady);
   const key = 'update|' + updateReady; if (ALARMS.has(key)) return;
   showAlarm({ key, id: '__update', occ: updateReady, phase: 'update', name: `新版本 v${updateReady} 準備好了`, note: '', remind: '', due: '', action: false });
 }
-function installUpdate() { quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
+function installUpdate() { markTry(updateReady); quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
 
 // ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
 // 只有自己讀得到；換電腦登入會自動帶過來，換別人登入會清掉
@@ -1303,6 +1316,10 @@ const API = {
   'alarm/list'() { return { list: [...ALARMS.values()], snoozeMin: +S().snoozeMin || 10 }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
+    if (card.phase === 'updfail') {
+      if (b.act === 'done') shell.openExternal(UPD_URL); else updLater = Date.now() + 4 * 3600 * 1000;
+      dropAlarm(b.key); return { ok: true };
+    }
     if (card.phase === 'info') { if (b.act === 'open' || b.act === 'snooze') showWindow(); dropAlarm(b.key); return { ok: true }; }
     if (card.phase === 'stock') {
       // 右滑：那批用完了；左滑：還有（到期當天再問一次）
@@ -1433,13 +1450,8 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  D.firstRun = false; D.cloud.localOnly = true;
-  const wdx = (today().getDay() + 6) % 7, later = (wdx + 3) % 7;
-  const T = (id, name, o) => ({ note: '', monthday: 1, date: '', remind: '', due: '', action: blankAction(), id, name, days: [], interval: 1, created: '2025-01-01', freq: 'weekly', ...o });
-  D.tasks.push(T('w1', '印下週體溫表（當天才出現）', { days: [later], appearDays: 0 }), T('w2', '整週顯示的', { days: [later] }), T('w3', '提前 1 天', { days: [(wdx + 1) % 7], appearDays: 1 }));
-  save(); send({ kind: 'refresh' }); await wait(800);
-  const v = buildView(); console.log('T', v.sections.map(s => s.key + ':' + s.items.map(i => i.name).join('/')).join(' | '));
-  await win.webContents.executeJavaScript(`closeModal(); ui.openSec.add('later'); render(); openEditor(S.tasks.find(x=>x.id==='w1')); 1`); await wait(700);
-  fs.writeFileSync(path.join(dir, 'ap.png'), (await win.webContents.capturePage()).toPNG());
+  D.updTry = { v: '9.9.9', n: 2, at: Date.now(), from: VERSION }; updateReady = '9.9.9'; askUpdate(); await wait(1500);
+  console.log('T', [...ALARMS.values()].map(c => c.phase + ':' + c.name).join(','));
+  fs.writeFileSync(path.join(dir, 'uf.png'), (await alarmWin.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }
