@@ -492,6 +492,7 @@ function showWindow() {
 }
 function setCollapsed(c) {
   collapsed = c; S().collapsed = c; save();
+  if (!c) { try { updSoon(); } catch (e) {} }   // 打開清單時順便看有沒有新版
   if (win) win.setBounds(c ? collapsedBounds() : expandedBounds(), false);
 }
 // 把手上下拖：主程式跟著滑鼠移動視窗（只動上下）
@@ -946,10 +947,15 @@ function setupUpdater() {
   autoUpdater.on('error', e => { logError('更新：' + (e && e.message || e)); send({ kind: 'updatingFailed' }); });
   const check = () => autoUpdater.checkForUpdates().catch(e => logError('檢查更新：' + (e && e.message || e)));
   setTimeout(check, 1500);              // 一打開就檢查
-  setInterval(check, 30 * 60 * 1000);   // 開著的時候每 30 分鐘檢查一次，下載好就跳卡片問要不要現在更新
+  // 開著的時候每 10 分鐘檢查一次；電腦從睡眠醒來、打開清單時也檢查（5 分鐘內不重複）
+  let lastCheck = Date.now();
+  const soon = () => { if (Date.now() - lastCheck > 5 * 60 * 1000) { lastCheck = Date.now(); check(); } };
+  setInterval(() => { lastCheck = Date.now(); check(); }, 10 * 60 * 1000);
+  try { require('electron').powerMonitor.on('resume', () => setTimeout(soon, 20000)); require('electron').powerMonitor.on('unlock-screen', () => setTimeout(soon, 5000)); } catch (e) {}
+  updSoon = soon;
 }
 // 開著的時候有新版：右下角跳卡片，右滑現在更新、左滑一小時後再問（關掉清單時也會自動裝）
-let updLater = 0;
+let updLater = 0, updSoon = () => {};
 function askUpdate() {
   if (!updateReady || Date.now() < updLater) return;
   const key = 'update|' + updateReady; if (ALARMS.has(key)) return;
@@ -1394,15 +1400,10 @@ else {
 // 開發測試用：自動截圖
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  await wait(2500);
-  const wdx = (today().getDay() + 6) % 7;
-  D.tasks.push({ note: '', monthday: 1, date: '', action: blankAction(), id: 'w1', name: '印下週體溫表', freq: 'weekly', days: [wdx], interval: 1, created: '2025-01-01', remind: 'day', due: '' });
-  D.tasks.push({ note: '', monthday: 1, date: '', action: blankAction(), id: 'w2', name: '別天的事', freq: 'weekly', days: [(wdx + 1) % 7], interval: 1, created: '2025-01-01', remind: 'day', due: '' });
-  save(); tick(); await wait(1500);
-  console.log('T alarms', [...ALARMS.values()].map(c => c.name + ':' + c.remind).join(','));
-  if (alarmWin) fs.writeFileSync(path.join(dir, 'd1.png'), (await alarmWin.webContents.capturePage()).toPNG());
-  send({ kind: 'refresh' }); await wait(500);
-  await win.webContents.executeJavaScript(`closeModal(); openEditor(S.tasks.find(x=>x.id==='w1')); 1`); await wait(600);
-  fs.writeFileSync(path.join(dir, 'd2.png'), (await win.webContents.capturePage()).toPNG());
+  await wait(2500); setCollapsed(true); setCollapsed(false);
+  API['board/notes']({ notes: [], stock: [], me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
+  openBoard(); await wait(2000);
+  await boardWin.webContents.executeJavaScript(`__board.openEditor({scope:'all', title:'很長'.repeat(60)}); 1`); await wait(500);
+  console.log('T title len', await boardWin.webContents.executeJavaScript(`document.querySelector('#eT').value.length`));
   quitting = true; app.exit(0);
 }

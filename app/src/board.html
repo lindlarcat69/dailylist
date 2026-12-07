@@ -729,8 +729,8 @@ function openEditor(n){
   const bs = boards();
   pop(`<button class="x">✕</button>
     <h2 style="font-size:1.2rem">${!n.id ? `貼一張新便條到「${esc(boardName(E.scope))}」` : n.author === (B.me||{}).uid ? '編輯便條' : '建議修改'}</h2>
-    <label class="lab">重點（一句話，會用大字寫在便條上）</label><input class="inp" id="eT" maxlength="80" placeholder="例如：凍番茄改向優良農產叫貨" value="${esc(E.title)}" style="font-size:1.08rem;font-weight:700">
-    <label class="lab">條件／補充（選填，多長都可以，便條上放不下會用「…」）</label><textarea class="inp" id="eC" rows="4" maxlength="1000" placeholder="例如：每週三前下單，最少 10 箱">${esc(E.cond)}</textarea>
+    <label class="lab">重點（會用大字寫在便條上，字多會用「…」）</label><textarea class="inp" id="eT" rows="2" placeholder="例如：凍番茄改向優良農產叫貨" style="font-size:1.08rem;font-weight:700;resize:vertical">${esc(E.title)}</textarea>
+    <label class="lab">條件／補充（選填，多長都可以，便條上放不下會用「…」）</label><textarea class="inp" id="eC" rows="4" placeholder="例如：每週三前下單，最少 10 箱">${esc(E.cond)}</textarea>
     <label class="lab">分類</label><div class="cats" id="eK">${CATS.map(([c,col])=>`<button data-k="${c}" style="--c:${col}" class="${E.cat===c?'on':''}"><i></i>${c}</button>`).join('')}</div>
     <label class="lab">便條紙顏色</label><div class="sw" id="eS">${COLORS.map(([k,l])=>`<button class="mini ${k} ${(E.color||'')===k?'on':''}" data-s="${k}" title="${l}" style="--r:0deg;padding:0"></button>`).join('')}</div>
     <label class="lab">貼在哪個白板</label><select class="inp" id="eB">${bs.map(([k,l])=>`<option value="${esc(k)}">${esc(l)}</option>`).join('')}</select>
