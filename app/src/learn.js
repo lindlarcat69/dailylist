@@ -140,8 +140,9 @@ function createLearn(o) {
   function notYet(id, occ) { const sk = id + '|' + occ; const a = asked.get(sk) || { n: 0 }; a.until = Date.now() + 30 * 60000; asked.set(sk, a); }
 
   // ── Windows：前景視窗（PowerShell 每 3 秒看一次，只有換視窗才回報）＋「最近使用的檔案」資料夾
+  let blocked = false;   // 這台電腦不允許開 PowerShell（安全設定）：就不要一直重試
   function startWatch() {
-    if (process.platform !== 'win32' || ps) return;
+    if (process.platform !== 'win32' || ps || blocked) return;
     const script = `
 $ErrorActionPreference='SilentlyContinue'
 Add-Type @"
@@ -171,8 +172,9 @@ while($true){
           try { const x = JSON.parse(line); if (!IGNORE_APPS.has(String(x.p || '').toLowerCase()) && x.t) push({ kind: 'win', app: x.p, title: x.t }); } catch (e) {}
         }
       });
+      ps.on('error', e => { if (/EPERM|EACCES|ENOENT/.test(String(e))) { if (!blocked) o.log && o.log('學習模式：這台電腦不允許讀取視窗標題（' + e.code + '），只用「最近開啟的檔案」學習'); blocked = true; } ps = null; });
       ps.on('exit', () => { ps = null; });
-    } catch (e) { o.log && o.log('學習模式：' + e); ps = null; }
+    } catch (e) { if (/EPERM|EACCES/.test(String(e))) blocked = true; o.log && o.log('學習模式：' + e); ps = null; }
     const RECENT = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Recent');
     const { shell } = require('electron');
     recentT = setInterval(() => {
@@ -199,6 +201,7 @@ while($true){
   return {
     push, loop, onDone, notYet, sync, stopWatch, keysOf, signature,
     get running() { return !!ps || process.platform !== 'win32'; },
+    get blocked() { return blocked; },
     isAuto: id => !!L.auto[id],
     setAuto(id, on) { if (on) L.auto[id] = 1; else delete L.auto[id]; save(); },
     // 給「學習模式」面板看：每件事學到了什麼

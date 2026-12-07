@@ -1148,7 +1148,7 @@ async function openLearn(){
   const r = await api('/api/learn/view');
   const list = r.list.filter(x=>x.sig.length||x.cand.length||x.n);
   sheet('🔍 學習模式', `<div id="lrBody" style="display:flex;flex-direction:column;gap:10px">
-    <div class="set"><div>學習模式${r.on?'：開啟中':'：關閉'}<small>${!r.win?'（只有 Windows 電腦能偵測）':r.on?'在背景觀察你用了哪些檔案':'不會觀察，也不會跳出「做完了嗎」'}</small></div>${sw('lrOn', r.on)}</div>
+    <div class="set"><div>學習模式${r.on?'：開啟中':'：關閉'}<small>${!r.win?'（只有 Windows 電腦能偵測）':r.on?(r.blocked?'這台電腦的安全設定不讓清單讀取視窗標題，只用「最近開啟的檔案」學習':'在背景觀察你用了哪些檔案'):'不會觀察，也不會跳出「做完了嗎」'}</small></div>${sw('lrOn', r.on)}</div>
     <div class="hint">怎麼學：你每次打勾時，它會記下前 30 分鐘用過的檔案。同一個檔案出現兩次以上，就變成這件事的「線索」。有設定「打開」檔案的，一開始就有線索。之後你用完線索裡的檔案 2 分鐘，就會問你做完了沒。</div>
     ${list.length ? list.map(x=>`<div class="lk"><div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-weight:600">${esc(x.name)}</b><span class="hint">學過 ${x.n} 次</span></div>
       <div>${x.sig.length ? x.sig.map(k=>`<span class="kc">${k.from==='action'?'📂':'✓'} ${esc(k.label)}${k.from==='learn'?`<button data-fg="${esc(x.id)}" data-k="${esc(k.k)}" title="這個不準，忘掉">×</button>`:''}</span>`).join('') : '<span class="hint">還沒有線索</span>'}

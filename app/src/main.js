@@ -944,7 +944,7 @@ function markTry(v) { D.updTry = { v, n: updTried(v) + 1, at: Date.now(), from: 
 function updFailCard(v) {
   const key = 'updfail|' + v; if (ALARMS.has(key) || Date.now() < updLater) return;
   showAlarm({ key, id: '__updfail', occ: v, phase: 'updfail', name: `v${v} 要手動安裝一次`,
-    label: '自動更新沒裝上，可能被防毒軟體擋住了。往右滑會打開下載網址，下載完點兩下安裝就好。', note: '', remind: '', due: '', action: false });
+    label: D.updTry && D.updTry.blocked ? '這台電腦的安全設定（防毒軟體）不讓清單執行安裝檔。請找資訊組允許新的安裝檔，往右滑可以打開下載網址。' : '自動更新沒裝上，可能被防毒軟體擋住了。往右滑會打開下載網址，下載完點兩下安裝就好。', note: '', remind: '', due: '', action: false });
 }
 function setupUpdater() {
   if (!autoUpdater || !app.isPackaged) return;
@@ -966,7 +966,14 @@ function setupUpdater() {
       setTimeout(() => { quitting = true; save(); autoUpdater.quitAndInstall(true, true); }, 1500);
     } else { send({ kind: 'update', version: info.version }); askUpdate(); }
   });
-  autoUpdater.on('error', e => { logError('更新：' + (e && e.message || e)); send({ kind: 'updatingFailed' }); });
+  autoUpdater.on('error', e => {
+    const m = String(e && e.message || e); logError('更新：' + m); send({ kind: 'updatingFailed' });
+    // 這台電腦不允許清單執行安裝檔（防毒或學校的安全設定）：馬上停止自動安裝，改請人手動處理
+    if (/EPERM|EACCES|ENOENT.*Setup|not permitted/i.test(m) && updateReady) {
+      D.updTry = { v: updateReady, n: 99, at: Date.now(), from: VERSION, blocked: true }; quitting = false; save();
+      updFailCard(updateReady);
+    }
+  });
   const check = () => autoUpdater.checkForUpdates().catch(e => logError('檢查更新：' + (e && e.message || e)));
   setTimeout(check, 1500);              // 一打開就檢查
   // 開著的時候每 10 分鐘檢查一次；電腦從睡眠醒來、打開清單時也檢查（5 分鐘內不重複）
@@ -1307,7 +1314,7 @@ const API = {
   'learn/view'() {
     const list = allTasks().filter(t => !t.quick && !(t.freq === 'once' && has('done', t.id, onceOcc(t))))
       .map(t => ({ id: t.id, name: t.name, keys: actionKeys(t) }));
-    return { on: learnOn(), asked: !!D.learnAsked, win: process.platform === 'win32', running: LEARN ? LEARN.running : false,
+    return { on: learnOn(), asked: !!D.learnAsked, win: process.platform === 'win32', running: LEARN ? LEARN.running : false, blocked: LEARN ? LEARN.blocked : false,
       list: LEARN ? LEARN.view(list) : [], recent: LEARN && learnOn() ? LEARN.recent() : [] };
   },
   'learn/auto'(b) { if (LEARN) LEARN.setAuto(b.id, !!b.on); return { ok: true }; },
