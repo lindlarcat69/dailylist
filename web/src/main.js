@@ -337,10 +337,11 @@ async function addInbox() {
   const n = new Date(), ds = d2s(today());
   const task = { id: newId(), name: t.slice(0, 300), note: `${n.getMonth() + 1}/${n.getDate()} ${pad(n.getHours())}:${pad(n.getMinutes())} 從手機記的`, freq: 'once', date: ds, quick: true, days: [],
     monthday: 1, remind: '', created: ds, mtime: Date.now(), action: { mode: 'none', path: '', pattern: '', folder: '', filter: '*', askDate: false } };
-  $('#adGo').disabled = true;
-  try { await mutate(d => { d.tasks = [...(d.tasks || []), task]; }); $('#adT').value = ''; toast('記好了，放在臨時便利貼'); }
-  catch (e) { toast('沒存到：' + (e.code || e.message), true); }
-  $('#adGo').disabled = false;
+  // 先清空（存檔時畫面會重畫，要連記住的草稿一起清，不然會被填回去）
+  const keep = SEND.text; SEND.text = ''; $('#adT').value = ''; $('#adGo').disabled = true;
+  try { await mutate(d => { d.tasks = [...(d.tasks || []), task]; }); toast('記好了，放在臨時便利貼'); }
+  catch (e) { SEND.text = keep; const el = $('#adT'); if (el) el.value = keep; toast('沒存到：' + (e.code || e.message), true); }
+  const b = $('#adGo'); if (b) b.disabled = false;
 }
 async function loadMembers() {
   if (MEMBERS) return MEMBERS;
