@@ -939,10 +939,15 @@ let updateReady = null;
 let startupWindow = true;   // 剛打開的這段時間發現新版：直接更新並自動重開
 // 自動安裝失敗保護：同一版試了 2 次還是沒裝上（常見是被防毒軟體擋住），就不再自動裝，改請使用者手動下載
 const UPD_URL = 'https://lindlarcat69.github.io/dailylist/update/DailyList-Setup.exe';
+const ZIP_URL = 'https://lindlarcat69.github.io/dailylist/update/DailyList-Portable.zip';
+// 免安裝版（USB 拷貝的資料夾）：旁邊沒有安裝程式留下的解除安裝檔，就不自動安裝，只提醒有新版
+const PORTABLE = (() => { try { return process.platform === 'win32' && app.isPackaged && !fs.readdirSync(path.dirname(process.execPath)).some(f => /^Uninstall /i.test(f)); } catch (e) { return false; } })();
 const updTried = v => (D.updTry && D.updTry.v === v) ? D.updTry.n : 0;
 function markTry(v) { D.updTry = { v, n: updTried(v) + 1, at: Date.now(), from: VERSION }; logError(`自動更新：第 ${D.updTry.n} 次安裝 v${v}（目前 v${VERSION}）`); save(); }
 function updFailCard(v) {
   const key = 'updfail|' + v; if (ALARMS.has(key) || Date.now() < updLater) return;
+  if (PORTABLE) return showAlarm({ key, id: '__updfail', occ: v, phase: 'updfail', name: `v${v} 出了（這台是免安裝版）`,
+    label: '這台是用 USB 放進來的免安裝版，不會自己更新。往右滑可以下載新的資料夾，用 USB 拷過來蓋掉舊的就好（資料不會不見）。', note: '', remind: '', due: '', action: false });
   showAlarm({ key, id: '__updfail', occ: v, phase: 'updfail', name: `v${v} 要手動安裝一次`,
     label: D.updTry && D.updTry.blocked ? '這台電腦的安全設定（防毒軟體）不讓清單執行安裝檔。請找資訊組允許新的安裝檔，往右滑可以打開下載網址。' : '自動更新沒裝上，可能被防毒軟體擋住了。往右滑會打開下載網址，下載完點兩下安裝就好。', note: '', remind: '', due: '', action: false });
 }
@@ -951,6 +956,15 @@ function setupUpdater() {
   if (D.updTry && D.updTry.v === VERSION) { logError(`自動更新：v${VERSION} 安裝成功`); delete D.updTry; save(); }
   // 更新檔放在固定的網址（學校網路只要允許這一個網址，不會每版都換路徑）
   try { autoUpdater.setFeedURL({ provider: 'generic', url: 'https://lindlarcat69.github.io/dailylist/update' }); } catch (e) { logError('更新網址：' + e); }
+  if (PORTABLE) {
+    logError('免安裝版：不自動安裝，只提醒有新版');
+    autoUpdater.autoDownload = false;
+    autoUpdater.on('update-available', info => updFailCard(info.version));
+    autoUpdater.on('error', e => logError('檢查更新：' + (e && e.message || e)));
+    const chk = () => autoUpdater.checkForUpdates().catch(() => {});
+    setTimeout(chk, 5000); setInterval(chk, 60 * 60 * 1000);
+    return;
+  }
   autoUpdater.autoDownload = true;
   autoUpdater.disableDifferentialDownload = true;   // 檔名固定後，差異下載會拿錯舊檔，一律整個下載比較保險
   autoUpdater.autoInstallOnAppQuit = true;
@@ -1324,7 +1338,7 @@ const API = {
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
     if (card.phase === 'updfail') {
-      if (b.act === 'done') shell.openExternal(UPD_URL); else updLater = Date.now() + 4 * 3600 * 1000;
+      if (b.act === 'done') shell.openExternal(PORTABLE ? ZIP_URL : UPD_URL); else updLater = Date.now() + 4 * 3600 * 1000;
       dropAlarm(b.key); return { ok: true };
     }
     if (card.phase === 'info') { if (b.act === 'open' || b.act === 'snooze') showWindow(); dropAlarm(b.key); return { ok: true }; }

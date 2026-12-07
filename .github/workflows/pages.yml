@@ -26,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p web/update
-          gh release download --repo "${{ github.repository }}" --pattern '*.exe' --pattern 'latest.yml' -D web/update
+          gh release download --repo "${{ github.repository }}" --pattern '*.exe' --pattern 'latest.yml' --pattern '*.zip' -D web/update
           cd web/update
           for f in DailyList-Setup-*.exe; do [ -e "$f" ] && cp "$f" DailyList-Setup.exe; done
           ls -la
