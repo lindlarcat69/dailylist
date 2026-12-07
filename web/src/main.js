@@ -2,7 +2,8 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence,
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath } from 'firebase/firestore';
+import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc } from 'firebase/firestore';
+import * as SL from '../../app/scripts/stocklib.js';
 
 const CONFIG = {
   apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
@@ -101,7 +102,9 @@ function todayItems(U) {
 }
 
 // ───── 畫面 ─────
-let me = null, U = null, unsub = null, ASG = [], unsubAsg = null;
+let me = null, U = null, unsub = null, ASG = [], unsubAsg = null, STK = null, unsubStk = null;
+let PAGE = new URLSearchParams(location.search).get('p') === 'stock' ? 'stock' : (localStorage.getItem('dl.page') || 'today');
+const SK = { site: '', zone: 'dry', q: '' };
 const params = new URLSearchParams(location.search);
 function toast(t, bad) { const el = $('#toast'); el.textContent = t; el.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => el.className = '', 2600); }
 
@@ -135,8 +138,11 @@ function showLogin(msg) {
   $('#lgB').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 
+const navHtml = () => `<nav class="seg"><button data-pg="today" class="${PAGE === 'today' ? 'on' : ''}">📋 今天</button><button data-pg="stock" class="${PAGE === 'stock' ? 'on' : ''}">📦 庫存</button></nav>`;
+function bindNav() { document.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { PAGE = b.dataset.pg; localStorage.setItem('dl.page', PAGE); window.scrollTo(0, 0); render(); }); }
 function render() {
   if (!me) return;
+  if (PAGE === 'stock') return renderStock();
   const v = todayItems(U || {});
   const inbox = (U && U.inbox) || [];
   const left = v.today.filter(i => !i.done).length + v.quick.filter(i => !i.done).length;
@@ -145,6 +151,7 @@ function render() {
       <div><div class="date">${mdw(today())}</div><div class="hello">${esc(me.name)}，今天還有 ${left} 件</div></div>
       <button class="ghost" id="bMenu" aria-label="選單">⋯</button>
     </header>
+    ${navHtml()}
     <section class="add">
       <textarea id="adT" rows="2" placeholder="突然想到的事，記在這裡…（會送到電腦）"></textarea>
       <button class="pri" id="adGo">送出</button>
@@ -157,7 +164,7 @@ function render() {
     ${v.today.length ? v.today.map(rowHtml).join('') : '<p class="muted pad">今天沒有排定的工作</p>'}
     ${v.later ? `<p class="muted pad">另有 ${v.later} 件之後才會出現</p>` : ''}
     <p class="muted pad foot">在電腦上打開清單，就能新增、編輯任務</p>`;
-  $('#adGo').onclick = addInbox;
+  $('#adGo').onclick = addInbox; bindNav();
   $('#bMenu').onclick = menu;
   document.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => b.dataset.asg ? toggleAsg(b.dataset.asg, b.dataset.occ, !b.classList.contains('on')) : toggleDone(b.dataset.chk, b.dataset.occ, !b.classList.contains('on')));
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => delInbox(b.dataset.del));
@@ -166,6 +173,119 @@ function render() {
 function rowHtml(i) {
   return `<div class="row ${i.done ? 'done' : ''}"><button class="chk ${i.done ? 'on' : ''}" data-chk="${i.t.id}" data-occ="${esc(i.occ)}" data-asg="${i.asg || ''}" aria-label="完成"></button>
     <div class="tx"><span class="nm">${esc(i.t.name)}</span>${i.from ? `<small class="asg">👤 ${esc(i.from)} 指派</small>` : ''}${i.overdue ? '<small class="late">已逾時</small>' : i.label ? `<small>${esc(i.label)}</small>` : ''}</div></div>`;
+}
+
+// ───── 📦 庫存（拿著手機盤點）─────
+const mySites = () => [...new Set([me.site || '林口', ...(me.sites || [])])];
+const SITES_ALL = ['林口', '崇光', '青山', '成功', '蘆洲', '新埔'];
+const stkSites = () => me.role === 'admin' ? [...new Set([me.site || '林口', ...SITES_ALL])] : mySites();
+const mdS = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
+const mdhm = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+function watchStock() {
+  if (unsubStk) { unsubStk(); unsubStk = null; }
+  const col = collection(db, 'stock'), plain = d => ({ id: d.id, ...d.data() });
+  const done = list => { STK = list; if (PAGE === 'stock') render(); };
+  if (me.role === 'admin') { unsubStk = onSnapshot(col, s => done(s.docs.map(plain)), () => {}); return; }
+  const vs = mySites(), parts = {};
+  const us = vs.map(v => onSnapshot(query(col, where('site', '==', v)), s => { parts[v] = s.docs.map(plain); if (vs.every(x => parts[x])) done(vs.flatMap(x => parts[x])); }, () => {}));
+  unsubStk = () => us.forEach(u => u());
+}
+async function stockOp(id, op, a) {
+  try {
+    await runTransaction(db, async tx => {
+      const ref = doc(db, 'stock', id), cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
+      let bs = cur.data().batches || []; const td = d2s(today());
+      if (op === 'adjust') bs = SL.adjust(bs, a.delta, td);
+      else if (op === 'set') bs = SL.setTotal(bs, a.n, td);
+      else if (op === 'add') bs = SL.addBatch(bs, a.b);
+      else if (op === 'used') bs = bs.filter(b => b.id !== a.bid);
+      tx.update(ref, { batches: bs, updated: new Date().toISOString() });
+    });
+    return true;
+  } catch (e) { toast('沒存到：' + (e.code || e.message), true); return false; }
+}
+function renderStock() {
+  if (!SK.site || !stkSites().includes(SK.site)) SK.site = me.site || stkSites()[0];
+  const all = (STK || []).filter(x => !x.deleted && x.site === SK.site);
+  const q = SK.q.trim().toLowerCase(), td = d2s(today());
+  const list = all.filter(x => x.zone === SK.zone && (!q || [x.name, x.spec].join(' ').toLowerCase().includes(q))).sort((a, b) => (a.ord || 0) - (b.ord || 0));
+  const warnN = all.filter(x => { const w = SL.expWarn(x, td); return w && w.left <= 7; }).length;
+  $('#app').innerHTML = `
+    <header><div><div class="date">${mdw(today())}</div><div class="hello">📦 ${esc(SK.site)}庫存${warnN ? `<small class="late" style="font-size:.85rem;margin-left:8px">⚠ ${warnN} 項快到期</small>` : ''}</div></div>
+      <button class="ghost" id="bMenu" aria-label="選單">⋯</button></header>
+    ${navHtml()}
+    ${stkSites().length > 1 ? `<div class="chips">${stkSites().map(x => `<button data-site="${x}" class="${x === SK.site ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
+    <nav class="seg zones">${SL.ZONES.map(([z, l]) => `<button data-z="${z}" class="${SK.zone === z ? 'on' : ''} z-${z}">${l} <small>${all.filter(x => x.zone === z).length}</small></button>`).join('')}</nav>
+    <input class="srch" id="skQ" placeholder="🔍 找品項" value="${esc(SK.q)}">
+    ${STK === null ? '<p class="muted pad">讀取中…</p>' : list.length ? list.map(stkRow).join('') : `<p class="muted pad">${q ? '找不到' : '這裡還沒有品項'}</p>`}
+    <button class="pri big" id="skNew">＋ 新增品項</button>
+    <p class="muted pad foot">「－」會先扣最早進貨的那批・點數字可以直接改・點品名看每一批和效期</p>`;
+  bindNav(); $('#bMenu').onclick = menu;
+  document.querySelectorAll('[data-site]').forEach(b => b.onclick = () => { SK.site = b.dataset.site; render(); });
+  document.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { SK.zone = b.dataset.z; render(); });
+  $('#skQ').oninput = e => { SK.q = e.target.value; const pos = e.target.selectionStart; render(); const i = $('#skQ'); i.focus(); i.setSelectionRange(pos, pos); };
+  document.querySelectorAll('[data-sd]').forEach(b => b.onclick = async () => { const it = STK.find(x => x.id === b.dataset.id);
+    if (+b.dataset.sd < 0 && SL.total(it) <= 0) return toast('已經是 0 了');
+    if (navigator.vibrate) navigator.vibrate(12); await stockOp(it.id, 'adjust', { delta: +b.dataset.sd }); });
+  document.querySelectorAll('[data-sq]').forEach(b => b.onclick = () => { const it = STK.find(x => x.id === b.dataset.sq);
+    const v = prompt(`${it.name} 現在有多少${it.unit || ''}？（盤點）`, SL.total(it)); if (v === null || v.trim() === '' || isNaN(+v)) return;
+    stockOp(it.id, 'set', { n: +v }).then(ok => ok && toast(`${it.name} 改成 ${+v}${it.unit || ''}`)); });
+  document.querySelectorAll('[data-so]').forEach(b => b.onclick = () => stockSheet(STK.find(x => x.id === b.dataset.so)));
+  $('#skNew').onclick = stockNew;
+}
+function stkRow(it) {
+  const t = SL.total(it), w = SL.expWarn(it, d2s(today()));
+  return `<div class="row stk z-${it.zone}"><div class="tx" data-so="${it.id}"><span class="nm"><b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
+      ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit || '')}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}</div>
+    <button class="qb" data-sd="-1" data-id="${it.id}">－</button><button class="qn ${t <= 0 ? 'zero' : ''}" data-sq="${it.id}">${t}<small>${esc(it.unit || '')}</small></button><button class="qb" data-sd="1" data-id="${it.id}">＋</button></div>`;
+}
+function stockSheet(it) {
+  if (!it) return;
+  const m = $('#sheet'), td = d2s(today());
+  const bs = (it.batches || []).slice().sort((a, b) => (a.in || '').localeCompare(b.in || ''));
+  m.innerHTML = `<div class="sheet-in">
+    <h3 style="margin:4px 0 0">${esc(it.name)} <small class="muted">${esc(it.spec || '')}</small></h3>
+    <div style="font-size:1.6rem;font-weight:800">${SL.total(it)} <small style="font-size:1rem">${esc(it.unit || '')}</small></div>
+    <div class="muted" style="font-size:.85rem">每一批（用掉時先扣最上面的）</div>
+    ${bs.length ? bs.map(b => { const l = b.exp ? SL.daysLeft(b.exp, td) : null;
+      return `<div class="row" style="background:#fff;margin:0"><div class="tx"><span class="nm">${mdS(b.in)} 進貨 ${b.qty}${esc(it.unit || '')}</span>
+        <small class="${l != null && l <= 0 ? 'late' : l != null && l <= 7 ? 'amb' : ''}">${b.exp ? `效期 ${mdS(b.exp)}・${l < 0 ? `已過期 ${-l} 天` : l === 0 ? '今天到期' : `還有 ${l} 天`}` : '沒填效期'}</small></div>
+        <button class="ghost sm" data-used="${b.id}">用完了</button></div>`; }).join('') : '<p class="muted">目前沒有庫存</p>'}
+    <div class="muted" style="font-size:.85rem;margin-top:8px">＋ 進貨</div>
+    <div class="form3"><label>數量<input id="siQ" type="number" inputmode="decimal" placeholder="3"></label><label>進貨日<input id="siI" type="date" value="${td}"></label><label>效期（可不填）<input id="siE" type="date"></label></div>
+    <button class="pri big" id="siGo">進貨</button>
+    <button class="item muted" id="siX" style="margin-top:6px">關閉</button></div>`;
+  m.classList.add('on');
+  m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
+  $('#siX').onclick = () => m.classList.remove('on');
+  m.querySelectorAll('[data-used]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定？'; return; }
+    if (await stockOp(it.id, 'used', { bid: b.dataset.used })) { toast('那批清掉了'); m.classList.remove('on'); } });
+  $('#siGo').onclick = async () => {
+    const q = +$('#siQ').value; if (!(q > 0)) return toast('請填數量', true);
+    const inD = $('#siI').value || td, exp = $('#siE').value || '';
+    if (await stockOp(it.id, 'add', { b: { in: inD, qty: q, exp } })) { toast(`進貨 ${q}${it.unit || ''}`); m.classList.remove('on'); }
+  };
+}
+function stockNew() {
+  const m = $('#sheet'), z = SL.ZONES.find(x => x[0] === SK.zone)[1];
+  m.innerHTML = `<div class="sheet-in"><h3 style="margin:4px 0">新增到「${esc(SK.site)}・${z}」</h3>
+    <label class="fl">品名<input id="snN" placeholder="例如：凍番茄"></label>
+    <div class="form3" style="grid-template-columns:1fr 1fr"><label>規格（可不填）<input id="snS" placeholder="1kg/包"></label><label>單位<input id="snU" placeholder="包、箱、kg"></label></div>
+    <div class="form3" style="grid-template-columns:1fr 1fr"><label>現在數量<input id="snQ" type="number" inputmode="decimal" placeholder="3"></label><label>效期（可不填）<input id="snE" type="date"></label></div>
+    <button class="pri big" id="snGo">新增</button><button class="item muted" id="snX">取消</button></div>`;
+  m.classList.add('on'); m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
+  $('#snX').onclick = () => m.classList.remove('on');
+  $('#snGo').onclick = async () => {
+    const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
+    const q = +$('#snQ').value || 0, exp = $('#snE').value || '', now = new Date().toISOString();
+    const ords = (STK || []).filter(x => x.site === SK.site && x.zone === SK.zone).map(x => x.ord || 0);
+    try {
+      await addDoc(collection(db, 'stock'), { name: n, spec: $('#snS').value.trim(), unit: $('#snU').value.trim(), zone: SK.zone, site: SK.site,
+        batches: q > 0 ? [{ id: SL.bid(), in: d2s(today()), qty: q, exp }] : [], ord: (ords.length ? Math.max(...ords) : 0) + 1000, created: now, updated: now, deleted: false });
+      m.classList.remove('on'); toast(`新增了「${n}」`);
+    } catch (e) { toast('沒存到：' + (e.code || e.message), true); }
+  };
 }
 
 // ───── 寫入：用交易，跟電腦同步不打架 ─────
@@ -239,6 +359,7 @@ function help() {
 onAuthStateChanged(auth, async u => {
   if (unsub) { unsub(); unsub = null; }
   if (unsubAsg) { unsubAsg(); unsubAsg = null; } ASG = [];
+  if (unsubStk) { unsubStk(); unsubStk = null; } STK = null;
   if (!u) { me = null; U = null; return showLogin(); }
   try {
     const ms = await getDoc(doc(db, 'members', u.uid));
@@ -250,9 +371,10 @@ onAuthStateChanged(auth, async u => {
     e => { $('#app').innerHTML = `<p class="err pad">讀不到資料：${esc(e.code || e.message)}</p>`; });
   unsubAsg = onSnapshot(query(collection(db, 'assignments'), where('to', 'array-contains', u.uid)),
     s => { ASG = s.docs.map(x => ({ id: x.id, ...x.data() })); if (U) render(); }, () => {});
+  watchStock();
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 測試用：不登入直接看畫面
-window.__dlPreview = (m, u, a) => { me = m; U = u; ASG = a || []; render(); };
+window.__dlPreview = (m, u, a, st, pg) => { me = m; U = u; ASG = a || []; if (st) STK = st; if (pg) PAGE = pg; render(); };

@@ -1038,7 +1038,18 @@ function startNotesWatch(){
 }
 function pushBoard(){
   const m = window.Cloud && Cloud.current(); if (!m) return;
-  api('/api/board/notes', { notes: NT.list, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'' }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
+  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
+}
+// 庫存表：聽雲端，交給主程式（提醒到期）和白板
+let STK = [];
+function startStockWatch(){
+  if (!(window.Cloud && Cloud.current())) return;
+  Cloud.watchStock(list => {
+    STK = list;
+    const cut = Date.now() - 30*864e5;
+    for (const it of list) if (it.deleted && it.deletedAt && new Date(it.deletedAt).getTime() < cut) Cloud.stockPurge(it.id).catch(()=>{});
+    pushBoard();
+  }, err => console.warn('庫存：', err));
 }
 function openBoard(prefill){
   NT.fresh = new Set(NT.list.filter(noteChanged).map(n=>n.id));
@@ -1048,7 +1059,7 @@ function openBoard(prefill){
   api('/api/board/open', { prefill: prefill||null });
 }
 // 白板視窗要做的雲端動作，由這裡（已登入）代為執行
-const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote'];
+const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash'];
 async function doRpc(e){
   let res;
   try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }
@@ -1113,7 +1124,7 @@ const TOUR = [
   { sel:'.sec[data-sec="later"] .sec-h', t:'之後才出現', p:'設定「當天才出現」的任務會先放在這裡，點開可以看到哪天出現、也能編輯。' },
   { sel:'.qn', t:'臨時便利貼', p:'突然想到的小事打在這裡按 Enter 就好，例如「等等拿衛生紙」。放超過兩天沒做，會問你要不要變成正式任務。' },
   { sel:'.offrow', t:'下班前', p:'「檢查一下」會把還沒做完的事一張一張拿出來：往右滑＝移到明天，往左滑＝今天不用。「下班了」會先檢查，再關掉清單。關機時也會自動問。' },
-  { sel:'#bNote', t:'📌 據點便籤白板', p:'點這裡會打開一個大白板，上面是大家的便條紙。「🏢 公司」大家都看得到，「📍 據點」只有自己據點的人看得到。便條可以直接拖來拖去，拖到上面別的分頁會複製一份過去，拖到右下角垃圾桶就揉掉丟掉（30 天內可以拖回來）。點一下便條看全文、蓋「我也確認過」、編輯。臨時便利貼點開也能「📌 分享成便籤」。' },
+  { sel:'#bNote', t:'📌 據點便籤白板', p:'點這裡會打開一個大白板，上面是大家的便條紙。「🏢 公司」大家都看得到，「📍 據點」只有自己據點的人看得到。便條可以直接拖來拖去，拖到上面別的分頁會複製一份過去，拖到右下角垃圾桶就揉掉丟掉（30 天內可以拖回來）。點一下便條看全文、蓋「我也確認過」、編輯。臨時便利貼點開也能「📌 分享成便籤」。左上角切到「📦 庫存」就是據點的庫存表：乾貨、冷凍、冷藏三欄，＋／－ 加減數量，點品項看每一批的效期，到期前 7 天會提醒。' },
   { sel:'#lrn', t:'🔍 學習模式', p:'清單會觀察你用了哪些檔案（只看視窗標題和檔名，不看內容），學會每件事要開哪個檔。用完那個檔案 2 分鐘，右下角會問你「做完了嗎？」，往右滑就打勾。點這個小標籤可以看它學到什麼、叫它忘掉不準的，也能設定「偵測到就直接打勾」。資料只存在這台電腦。' },
   { sel:'#bAsg', t:'指派任務給別人', p:'新增任務時選「👥 指派給別人」，挑人（可以多選、跨據點），也能設每週五中午這種固定時間。對方清單上會出現，標著 👤 和你的名字。按這個人像可以看每個人做了沒：✓ 完成、⏳ 還沒做、⚠ 過了截止時間。對方打勾你會收到通知，逾時你們兩個都會被通知。' },
   { sel:'.pill.asg', t:'別人指派給你的', p:'標著 👤 的是別人指派給你的，跟自己的任務一樣打勾、一樣會跳提醒。只有指派的人能修改或刪除。' },
@@ -1238,7 +1249,7 @@ async function cloudStart(){
     else await api('/api/cloud/apply',{data:remote, mode:'replace'});
     CS.started=true; setSync('ok');
   }catch(e){ console.error(e); setSync('off'); }
-  startAsgWatch(); startNotesWatch(); startPrefs();
+  startAsgWatch(); startNotesWatch(); startStockWatch(); startPrefs();
   await load();
 }
 if (window.Cloud){
@@ -1397,6 +1408,7 @@ function drawAssign(){
 $('#bAsg').onclick=openAssign;
 
 /* 成員管理（管理者） */
+let MBX = '';
 async function openMembers(){
   sheet('管理成員', '<div id="mbBody" style="display:flex;flex-direction:column;gap:8px"><div class="hint">讀取中…</div></div>', '');
   drawMembers();
@@ -1415,14 +1427,22 @@ async function drawMembers(){
     <span class="lab" style="margin:4px 0 0">目前 ${list.length} 人</span>
     ${list.map((m,i)=>`${i===0||list[i-1].site!==m.site?`<span class="lab" style="margin:6px 0 0">${esc(m.site||'其他')}</span>`:''}<div class="mrow ${m.active===false?'off':''}"><span class="mn">${esc(m.name)}</span>
       <select class="sb" data-ms="${m.uid}" style="height:30px;border:none" title="改據點">${Cloud.SITES.map(x=>`<option ${x===(m.site||'其他')?'selected':''}>${x}</option>`).join('')}</select>
-      ${m.role==='admin'?'<span class="tag">管理者</span>':''}${m.active===false?'<span class="tag" style="background:#FBE3DC;color:#8A2F17">已停用</span>':''}
-      ${m.uid===meId?'<span class="hint">（你）</span>':`<button class="sb" data-mt="${m.uid}" data-on="${m.active!==false?'0':'1'}">${m.active!==false?'停用':'恢復'}</button>`}</div>`).join('')}
-    <div class="hint">登入方式：名字＋8 碼生日。停用的人登不進來，資料會保留，可以隨時恢復。</div>`;
+      ${m.role==='admin'?'<span class="tag">管理者</span>':`<button class="sb" data-mx="${m.uid}" title="另外也看得到哪些據點">${(m.sites||[]).length?'也看：'+esc(m.sites.join('、')):'＋據點'}</button>`}${m.active===false?'<span class="tag" style="background:#FBE3DC;color:#8A2F17">已停用</span>':''}
+      ${m.uid===meId?'<span class="hint">（你）</span>':`<button class="sb" data-mt="${m.uid}" data-on="${m.active!==false?'0':'1'}">${m.active!==false?'停用':'恢復'}</button>`}</div>
+      ${MBX===m.uid?`<div class="qa" style="padding:10px 12px"><span class="hint">${esc(m.name)} 的主據點是 ${esc(m.site||'其他')}，另外也看得到（可以複選）：</span>
+        <div class="chips">${Cloud.SITES.filter(x=>x!=='其他'&&x!==m.site).map(x=>`<button class="chip ${(m.sites||[]).includes(x)?'on':''}" data-mxs="${m.uid}" data-site="${x}">${x}</button>`).join('')}</div>
+        <span class="hint">看得到＝那個據點的便籤白板和庫存表，他都能看、能改。</span></div>`:''}`).join('')}
+    <div class="hint">登入方式：名字＋8 碼生日。停用的人登不進來，資料會保留，可以隨時恢復。<br>「＋據點」：讓他另外也看得到其他據點的便籤和庫存（例如林口的人也會去青山）。改了之後，他重開清單才會生效。</div>`;
   $('#mbGo').onclick=async()=>{ const b=$('#mbGo'); b.disabled=true; b.textContent='新增中…'; $('#mbE').textContent='';
     try{ await Cloud.addMember($('#mbN').value, $('#mbB').value.trim(), $('#mbA').checked?'admin':'member', $('#mbS').value); toast('新增好了'); drawMembers(); }
     catch(e){ $('#mbE').textContent=e.message; b.disabled=false; b.textContent='新增'; } };
   $('#mbBody').querySelectorAll('[data-ms]').forEach(sel=>sel.onchange=async()=>{
     try{ await Cloud.setMember(sel.dataset.ms,{site:sel.value}); toast('已改成 '+sel.value); drawMembers(); }catch(e){ toast(e.message,true); } });
+  $('#mbBody').querySelectorAll('[data-mx]').forEach(b=>b.onclick=()=>{ MBX = MBX===b.dataset.mx ? '' : b.dataset.mx; drawMembers(); });
+  $('#mbBody').querySelectorAll('[data-mxs]').forEach(b=>b.onclick=async()=>{
+    const m = list.find(x=>x.uid===b.dataset.mxs), x = b.dataset.site, cur = m.sites||[];
+    const sites = cur.includes(x) ? cur.filter(y=>y!==x) : [...cur, x];
+    try{ await Cloud.setMember(m.uid,{sites}); toast(sites.length?`${m.name} 也看得到：${sites.join('、')}`:`${m.name} 只看得到 ${m.site}`); drawMembers(); }catch(e){ toast(e.message,true); } });
   $('#mbBody').querySelectorAll('[data-mt]').forEach(b=>b.onclick=async()=>{
     try{ await Cloud.setMember(b.dataset.mt,{active:b.dataset.on==='1'}); drawMembers(); }catch(e){ toast(e.message,true); } });
 }

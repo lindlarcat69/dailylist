@@ -8,6 +8,7 @@ import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
   writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath, runTransaction,
 } from 'firebase/firestore';
+import * as SL from './stocklib.js';
 
 const CONFIG = {
   apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
@@ -49,10 +50,19 @@ let unsubData = null;
 let unsubAsg = [];
 let unsubNotes = null;
 let unsubPrefs = null;
+let unsubStock = null;
 let lastRev = 0;
 let handlers = { onRemote: null, onMember: null, onStatus: null };
 const status = s => handlers.onStatus && handlers.onStatus(s);
 
+// 這個人看得到的據點：主據點＋管理者另外開的
+const mySites = () => [...new Set([me.site || '林口', ...((me && me.sites) || [])])];
+// 一個欄位有好幾個值：每個值各聽一次再合起來（資料庫規則才驗證得過）
+function watchMany(col, field, values, cb, err) {
+  const parts = {}, fire = () => { if (values.every(v => parts[v])) cb(values.flatMap(v => parts[v])); };
+  const us = values.map(v => onSnapshot(query(col, where(field, '==', v)), s => { parts[v] = s.docs; fire(); }, err));
+  return () => us.forEach(u => u());
+}
 async function loadMember(uid) {
   const s = await getDoc(doc(db, 'members', uid));
   return s.exists() ? { uid, ...s.data() } : null;
@@ -66,6 +76,7 @@ import QRCode from 'qrcode';
 window.QR = text => QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#1A1608', light: '#FFFFFF' } });
 const Cloud = {
   SITE, SITES,
+  mySites() { return me ? mySites() : []; },
   site() { return (me && me.site) || SITE; },
   on(h) { handlers = { ...handlers, ...h }; },
   current() { return me; },
@@ -123,6 +134,7 @@ const Cloud = {
   async logout() {
     if (unsubData) { unsubData(); unsubData = null; }
     if (unsubPrefs) { unsubPrefs(); unsubPrefs = null; }
+    if (unsubStock) { unsubStock(); unsubStock = null; }
     Cloud.stopAssignments(); if (unsubNotes) { unsubNotes(); unsubNotes = null; }
     await signOut(auth); me = null; lastRev = 0;
   },
@@ -152,7 +164,7 @@ const Cloud = {
   },
   async setMember(uid, patch) {
     const ok = {};
-    for (const k of ['active', 'role', 'site']) if (k in patch) ok[k] = patch[k];
+    for (const k of ['active', 'role', 'site', 'sites']) if (k in patch) ok[k] = patch[k];
     await updateDoc(doc(db, 'members', uid), ok);
   },
 
@@ -231,6 +243,44 @@ const Cloud = {
   async saveBg(h, n, data) { await setDoc(doc(db, 'bgimg', me.uid + '_' + h), { owner: me.uid, n, d: data }); },
   async delBg(h) { try { await deleteDoc(doc(db, 'bgimg', me.uid + '_' + h)); } catch (e) {} },
 
+  // ───── 庫存表（各據點分開）─────
+  watchStock(cb, onErr) {
+    if (unsubStock) { unsubStock(); unsubStock = null; }
+    if (!me) return;
+    const plain = d => ({ id: d.id, ...d.data() }), err = e => onErr && onErr(errText(e));
+    if (me.role === 'admin') { unsubStock = onSnapshot(collection(db, 'stock'), s => cb(s.docs.map(plain)), err); return; }
+    unsubStock = watchMany(collection(db, 'stock'), 'site', mySites(), docs => cb(docs.map(plain)), err);
+  },
+  async stockSave(it, id) {
+    if (!me) throw new Error('請先登入');
+    const now = new Date().toISOString();
+    const body = { name: it.name || '', spec: it.spec || '', unit: it.unit || '', zone: it.zone || 'dry', updated: now };
+    if (!id) {
+      const r = await addDoc(collection(db, 'stock'), { ...body, site: it.site || me.site || '林口', batches: it.batches || [], ord: it.ord || Date.now(), created: now, deleted: false });
+      return r.id;
+    }
+    await updateDoc(doc(db, 'stock', id), body); return id;
+  },
+  async stockMove(id, zone, ord) { await updateDoc(doc(db, 'stock', id), { zone, ord }); },
+  /** 改批次（加減、盤點、進貨、用完、回答還有）都走這裡，避免兩個人同時改打架 */
+  async stockOp(id, op, a) {
+    const ref = doc(db, 'stock', id);
+    await runTransaction(db, async tx => {
+      const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
+      let bs = cur.data().batches || [];
+      const today = a.today;
+      if (op === 'adjust') bs = SL.adjust(bs, a.delta, today);
+      else if (op === 'set') bs = SL.setTotal(bs, a.n, today);
+      else if (op === 'add') bs = SL.addBatch(bs, a.b);
+      else if (op === 'used') bs = bs.filter(b => b.id !== a.bid);
+      else if (op === 'ack') bs = bs.map(b => b.id === a.bid ? { ...b, ['a' + a.stage]: true } : b);
+      else if (op === 'editBatch') bs = bs.map(b => b.id === a.bid ? { ...b, ...a.patch, qty: Math.max(0, +a.patch.qty || 0) } : b).filter(b => b.qty > 0);
+      tx.update(ref, { batches: bs, updated: new Date().toISOString() });
+    });
+  },
+  async stockTrash(id, on) { await updateDoc(doc(db, 'stock', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() }); },
+  async stockPurge(id) { await deleteDoc(doc(db, 'stock', id)); },
+
   // ───── 據點便籤（大家共用）─────
   watchNotes(cb, onErr) {
     if (unsubNotes) { unsubNotes(); unsubNotes = null; }
@@ -238,12 +288,8 @@ const Cloud = {
     const plain = d => { const x = d.data(); delete x.createdAt; delete x.updatedAt; return { id: d.id, ...x }; };
     const err = e => onErr && onErr(errText(e));
     if (me.role === 'admin') { unsubNotes = onSnapshot(collection(db, 'notes'), s => cb(s.docs.map(plain)), err); return; }
-    // 一般成員：只拿「公司」和自己據點的（資料庫規則也只允許這兩種）
-    const col = collection(db, 'notes'), parts = { a: null, b: null };
-    const fire = () => { if (parts.a && parts.b) cb([...parts.a, ...parts.b]); };
-    const u1 = onSnapshot(query(col, where('scope', '==', 'all')), s => { parts.a = s.docs.map(plain); fire(); }, err);
-    const u2 = onSnapshot(query(col, where('scope', '==', me.site || '林口')), s => { parts.b = s.docs.map(plain); fire(); }, err);
-    unsubNotes = () => { u1(); u2(); };
+    // 一般成員：只拿「公司」和自己看得到的據點（資料庫規則也只允許這些）
+    unsubNotes = watchMany(collection(db, 'notes'), 'scope', ['all', ...mySites()], docs => cb(docs.map(plain)), err);
   },
   /** 新增或修改；修改時把舊版本存進 hist（最多 20 筆） */
   async saveNote(n, id) {

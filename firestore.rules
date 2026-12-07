@@ -42,13 +42,22 @@ service cloud.firestore {
 
     // 據點便籤：「公司」大家都看得到；各據點的只有該據點的人和管理者看得到
     function mySite() { return get(memberDoc()).data.get('site', ''); }
-    function canSee(scope) { return scope == 'all' || scope == mySite() || isAdmin(); }
+    function moreSites() { return get(memberDoc()).data.get('sites', []); }
+    function canSee(scope) { return scope == 'all' || scope == mySite() || scope in moreSites() || isAdmin(); }
     match /notes/{id} {
       allow read: if isMember() && canSee(resource.data.scope);
       allow create: if isMember() && request.resource.data.author == request.auth.uid && canSee(request.resource.data.scope);
       allow update: if isMember() && canSee(resource.data.scope) && canSee(request.resource.data.scope)
         && request.resource.data.author == resource.data.author && request.resource.data.created == resource.data.created;
       allow delete: if isMember() && canSee(resource.data.scope) && resource.data.deleted == true;
+    }
+
+    // 庫存表：各據點的人和管理者看得到、改得到
+    match /stock/{id} {
+      allow read: if isMember() && canSee(resource.data.site);
+      allow create: if isMember() && canSee(request.resource.data.site) && request.resource.data.site != 'all';
+      allow update: if isMember() && canSee(resource.data.site) && request.resource.data.site == resource.data.site;
+      allow delete: if isMember() && canSee(resource.data.site) && resource.data.deleted == true;
     }
 
     // 個人設定（金鑰、外觀）和背景圖片：只有本人能讀寫

@@ -159,13 +159,58 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
 .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,30px);background:#2B2416;color:#fff;padding:10px 18px;border-radius:12px;font-size:.92rem;opacity:0;transition:.25s var(--ease);z-index:120;pointer-events:none}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .toast.bad{background:#8A2F17}
+.mode{display:flex;background:#EFEBE3;border-radius:12px;padding:3px;gap:2px}
+.mode button{height:32px;padding:0 14px;border-radius:9px;font-size:.98rem;font-weight:600;color:var(--ink3)}
+.mode button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(60,40,0,.15)}
+body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tidy{display:none}
+.stk{padding:18px 22px 120px;min-height:100%}
+.zones{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;align-items:start}
+.zones.one{grid-template-columns:1fr}
+.zone{background:rgba(255,255,255,.55);border-radius:16px;box-shadow:inset 0 0 0 1.5px var(--zl);min-height:420px;display:flex;flex-direction:column}
+.zone.z-dry{--zl:#E3CF8F;--zh:#F7EDC9}.zone.z-frozen{--zl:#9CC3E6;--zh:#DCEBF8}.zone.z-chill{--zl:#9ED1B5;--zh:#DCF1E4}
+.zone header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--zh);border-radius:16px 16px 0 0;cursor:pointer}
+.zone header b{font-size:1.1rem}.zone header span{font-size:.82rem;color:var(--ink3)}
+.zone header .zx{margin-left:auto;font-size:.82rem;color:var(--ink2);padding:4px 10px;border-radius:8px;background:rgba(255,255,255,.7)}
+.zone header .zx:hover{background:#fff}
+.zone.over{box-shadow:inset 0 0 0 3px var(--accent);background:rgba(31,111,92,.06)}
+.zb{flex:1;display:flex;flex-wrap:wrap;align-content:flex-start;gap:12px;padding:14px}
+.zb .none{width:100%;text-align:center;color:var(--ink3);font-size:.88rem;padding:30px 0}
+.sc{position:relative;width:168px;height:134px;padding:9px 11px 8px;display:flex;flex-direction:column;gap:2px;cursor:grab;touch-action:none;
+  background:linear-gradient(180deg,var(--p1),var(--p2));box-shadow:0 1px 1px rgba(0,0,0,.08),0 3px 7px -2px rgba(60,40,0,.25);transform:rotate(var(--r,0deg))}
+.sc.y{--p1:#FFF6B5;--p2:#FBE98A}.sc.b{--p1:#DCEEFD;--p2:#BFDDF6}.sc.g{--p1:#DDF5D2;--p2:#C3EBB3}
+.sc::before{content:'';position:absolute;left:50%;top:-7px;width:44px;height:14px;transform:translateX(-50%) rotate(-3deg);background:rgba(255,255,255,.55);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.sc .sct{display:flex;align-items:baseline;gap:6px;min-width:0}
+.sc .sn{font-size:1rem;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc .tm{font-size:.64rem;color:rgba(40,30,10,.5);white-space:nowrap}
+.sc .ss{font-size:.74rem;color:rgba(40,30,10,.65);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1em}
+.sc .sw{font-size:.72rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#9A5A00}
+.sc .sw.red{color:#B23A1C}
+.sc .sq{margin-top:auto;display:flex;align-items:center;gap:6px}
+.sc .sq button{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.75);font-size:1.15rem;font-weight:700;color:var(--ink2);flex:none;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.sc .sq button:hover{background:#fff}
+.sc .qv{flex:1;text-align:center;font-size:1.45rem;font-weight:800;cursor:text;border-radius:8px;line-height:1.2}
+.sc .qv:hover{background:rgba(255,255,255,.5)}
+.sc .qv small{font-size:.72rem;font-weight:600;margin-left:3px;color:rgba(40,30,10,.65)}
+.sc .qv input{width:70px;font-size:1.2rem;font-weight:800;text-align:center;border:2px solid var(--accent);border-radius:8px;outline:none}
+.sc.zero .qv{color:#B23A1C}
+.sc.ghost{opacity:.35}
+.sc.fly{position:fixed;z-index:70;pointer-events:none;transform:rotate(3deg) scale(1.05);box-shadow:0 18px 30px rgba(60,40,0,.35)}
+.ph{width:168px;height:134px;border-radius:6px;border:2px dashed rgba(31,111,92,.5);background:rgba(31,111,92,.06)}
+.bt{width:100%;border-collapse:collapse;margin-top:8px;font-size:.9rem}
+.bt th{text-align:left;font-size:.78rem;color:var(--ink3);font-weight:600;padding:4px 6px;border-bottom:1px solid rgba(60,45,0,.15)}
+.bt td{padding:7px 6px;border-bottom:1px dashed rgba(60,45,0,.15)}
+.bt .red{color:#B23A1C;font-weight:700}.bt .amb{color:#9A5A00;font-weight:700}
+.bt button{height:28px;padding:0 10px;border-radius:8px;background:rgba(255,255,255,.8);border:1px solid rgba(60,45,0,.15);font-size:.8rem}
+.inrow{display:grid;grid-template-columns:110px 1fr 1fr auto;gap:8px;align-items:end;margin-top:8px}
+.inrow label{font-size:.75rem;color:var(--ink3);display:flex;flex-direction:column;gap:3px}
+.cols2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .wait{position:fixed;inset:0;display:grid;place-items:center;font-size:1.1rem;color:var(--ink2);z-index:110;background:#E9E1D2}
 </style>
 </head>
 <body>
 <div class="top" id="top">
   <div class="r1">
-    <h1>📌 據點便籤</h1>
+    <div class="mode" id="mode"><button data-m="note" class="on">📌 便籤</button><button data-m="stock">📦 庫存</button></div>
     <input class="q" id="q" placeholder="🔍 搜尋（例如：凍番茄、報修、#優良農產）">
     <span class="sp"></span>
     <button class="tb" id="tidy" title="把這個白板上的便條排整齊">🧹 一鍵整理</button>
@@ -174,7 +219,7 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
   <div class="r2" id="tabs"></div>
   <div class="r3" id="cats"></div>
 </div>
-<div class="wrap" id="wrap"><div class="cv" id="cv"></div></div>
+<div class="wrap" id="wrap"><div class="cv" id="cv"></div><div class="stk" id="stk"></div></div>
 <div class="bin" id="bin" title="垃圾桶：把便條拖進來丟掉，點一下看丟了什麼">
   <svg viewBox="0 0 84 96"><g class="lid"><rect x="8" y="16" width="68" height="9" rx="4" fill="#8C8371"/><rect x="32" y="9" width="20" height="9" rx="3" fill="#8C8371"/></g>
     <path d="M14 28h56l-5 60a6 6 0 0 1-6 5H25a6 6 0 0 1-6-5z" fill="#A79E8B"/><path d="M30 38l2 44M42 38v44M54 38l-2 44" stroke="#8C8371" stroke-width="3.5" stroke-linecap="round"/></svg>
@@ -206,15 +251,16 @@ function toast(t, bad){ const el=$('#toast'); el.textContent=t; el.className='to
 async function rpc(fn, ...args){ const r = await api('board/rpc', { fn, args }); if (!r || r.ok === false) throw new Error((r && r.msg) || '沒有成功'); return r.val; }
 
 let B = { notes: [], me: null, sites: [], fresh: [] };
-const ui = { board: 'all', cat: '', q: '', k: 1, drag: null };
+const ui = { board: 'all', cat: '', q: '', k: 1, drag: null, mode: 'note', zone: '' };
 const POS = {};        // 本機暫時位置（還沒存到雲端的）
 const isAdmin = () => B.me && B.me.role === 'admin';
 function boards(){
   const me = B.me || {}, mine = me.site || '林口';
-  const list = [['all','🏢 公司']];
-  if (isAdmin()) for (const s of B.sites) { if (s !== '其他' || B.notes.some(n=>n.scope==='其他')) list.push([s, '📍 '+s]); }
-  else list.push([mine, '📍 '+mine]);
-  if (isAdmin()) { const i = list.findIndex(b=>b[0]===mine); if (i>1) list.splice(1, 0, list.splice(i,1)[0]); }
+  const list = ui.mode === 'stock' ? [] : [['all','🏢 公司']];
+  const ic = ui.mode === 'stock' ? '📦 ' : '📍 ';
+  if (isAdmin()) for (const s of B.sites) { if (s !== '其他' || B.notes.some(n=>n.scope==='其他')) list.push([s, ic+s]); }
+  else for (const s of [mine, ...((me.sites||[]).filter(x=>x!==mine))]) list.push([s, ic+s]);
+  if (isAdmin()) { const i = list.findIndex(b=>b[0]===mine), at = ui.mode === 'stock' ? 0 : 1; if (i>at) list.splice(at, 0, list.splice(i,1)[0]); }
   return list;
 }
 const boardName = k => k === 'all' ? '公司' : k;
@@ -223,14 +269,21 @@ const live = () => B.notes.filter(n => !n.deleted);
 /* ── 上方：白板分頁、分類 ── */
 function drawTop(){
   const bs = boards();
-  if (!bs.some(b=>b[0]===ui.board)) ui.board = 'all';
-  $('#tabs').innerHTML = bs.map(([k,l]) => `<button class="tab ${ui.board===k?'on':''}" data-b="${esc(k)}" data-drop="複製一份到${esc(boardName(k))}">${esc(l)}<span class="n">${live().filter(n=>n.scope===k).length}</span>${k!=='all'&&isAdmin()&&k!==(B.me||{}).site?'<span class="adm">管理</span>':''}</button>`).join('');
+  if (!bs.some(b=>b[0]===ui.board)) ui.board = ui.mode === 'stock' ? ((B.me||{}).site || (bs[0]||[])[0]) : 'all';
+  const cnt = k => ui.mode === 'stock' ? (B.stock||[]).filter(x=>!x.deleted&&x.site===k).length : live().filter(n=>n.scope===k).length;
+  $('#tabs').innerHTML = bs.map(([k,l]) => `<button class="tab ${ui.board===k?'on':''}" data-b="${esc(k)}" data-drop="複製一份到${esc(boardName(k))}">${esc(l)}<span class="n">${cnt(k)}</span>${k!=='all'&&isAdmin()&&k!==(B.me||{}).site?'<span class="adm">管理</span>':''}</button>`).join('');
+  $('#add').textContent = ui.mode === 'stock' ? '＋ 新品項' : '＋ 新便條';
+  $('#q').placeholder = ui.mode === 'stock' ? '🔍 搜尋品項（例如：凍番茄）' : '🔍 搜尋（例如：凍番茄、報修、#優良農產）';
+  if (ui.mode === 'stock') { $('#cats').innerHTML = `<span class="hint" style="margin-left:0">📦 ${esc(ui.board)} 庫存　・　點「－」會先扣最早進貨的那批　・　點數字可以直接改（盤點）　・　點品項看每一批的進貨日和效期　・　點欄位的「⤢ 整頁」可以展開</span>`; return; }
   $('#cats').innerHTML = `<button class="chip ${!ui.cat?'on':''}" data-c="">全部</button>` + CATS.map(([c,col]) => `<button class="chip ${ui.cat===c?'on':''}" data-c="${c}" style="--c:${col}"><i></i>${c}</button>`).join('')
     + `<span class="hint">${isAdmin()?'你是管理者：看得到所有據點。':''}拖到上面的分頁＝複製一份過去</span>`;
 }
-$('#tabs').onclick = e => { const b = e.target.closest('[data-b]'); if (!b || ui.drag) return; ui.board = b.dataset.b; drawTop(); draw(); $('#wrap').scrollTop = 0; };
+$('#tabs').onclick = e => { const b = e.target.closest('[data-b]'); if (!b || ui.drag) return; ui.board = b.dataset.b; drawTop(); redraw(); $('#wrap').scrollTop = 0; };
+$('#mode').onclick = e => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === ui.mode) return; ui.mode = b.dataset.m; ui.board = ''; ui.q = ''; $('#q').value = '';
+  document.body.classList.toggle('stock', ui.mode === 'stock'); $('#mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('#drawer').classList.remove('on'); drawTop(); fit(); redraw(); };
+function redraw(){ if (ui.mode === 'stock') { drawStock(); drawBin(); } else draw(); }
 $('#cats').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; ui.cat = b.dataset.c; drawTop(); draw(); };
-$('#q').oninput = e => { ui.q = e.target.value.trim().toLowerCase().replace(/^#/, ''); draw(); };
+$('#q').oninput = e => { ui.q = e.target.value.trim().toLowerCase().replace(/^#/, ''); redraw(); };
 
 /* ── 白板 ── */
 function fit(){
@@ -240,6 +293,7 @@ function fit(){
   sizeCanvas();
 }
 function sizeCanvas(){
+  if (ui.mode === 'stock') { $('#cv').style.height = '0px'; $('#cv').style.marginBottom = '0px'; return; }
   let maxY = 0; for (const el of $('#cv').querySelectorAll('.note:not(.hide)')) maxY = Math.max(maxY, parseFloat(el.style.top) + NH);
   const h = Math.max($('#wrap').clientHeight / ui.k, maxY + 260);
   $('#cv').style.height = h + 'px';
@@ -394,7 +448,8 @@ function freeSpot(board, idx){
 // 揉成紙團，丟進垃圾桶
 async function crumple(el, n){
   const r = el.getBoundingClientRect(), b = $('#bin').getBoundingClientRect();
-  const ball = document.createElement('div'); ball.className = 'ball note ' + colorOf(n);
+  const isStk = Array.isArray(n.batches);
+  const ball = document.createElement('div'); ball.className = 'ball note ' + (isStk ? zoneColor(n.zone) : colorOf(n));
   Object.assign(ball.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', padding: '0', position: 'fixed', transform: 'none' });
   ball.innerHTML = ''; document.body.appendChild(ball); el.style.visibility = 'hidden';
   $('#bin').classList.add('open');
@@ -412,13 +467,13 @@ async function crumple(el, n){
     { transform: `translate(${cx}px, ${cy}px) scale(.18) rotate(480deg)`, borderRadius: '50%', backgroundImage: crease },
   ], { duration: 460, easing: 'cubic-bezier(.35,.1,.6,1)', fill: 'forwards' }).finished;
   ball.remove(); const bin = $('#bin'); bin.classList.remove('open'); bin.classList.remove('gulp'); void bin.offsetWidth; bin.classList.add('gulp');
-  n.deleted = true; n.deletedAt = new Date().toISOString(); n.deletedByName = (B.me || {}).name || ''; draw(); if ($('#drawer').classList.contains('on')) drawDrawer();
-  try { await rpc('trashNote', n.id, true); toast('丟進垃圾桶了，30 天內可以從垃圾桶拖回來'); }
-  catch (e) { n.deleted = false; draw(); toast('沒丟成功：' + e.message, true); }
+  n.deleted = true; n.deletedAt = new Date().toISOString(); n.deletedByName = (B.me || {}).name || ''; redraw(); if ($('#drawer').classList.contains('on')) drawDrawer();
+  try { await rpc(isStk ? 'stockTrash' : 'trashNote', n.id, true); toast('丟進垃圾桶了，30 天內可以從垃圾桶拖回來'); }
+  catch (e) { n.deleted = false; redraw(); toast('沒丟成功：' + e.message, true); }
 }
 
 /* ── 垃圾桶 ── */
-const trashed = () => B.notes.filter(n => n.deleted && n.scope === ui.board).sort((a,b) => (b.deletedAt||'') > (a.deletedAt||'') ? 1 : -1);
+const trashed = () => (ui.mode === 'stock' ? (B.stock||[]).filter(n => n.deleted && n.site === ui.board) : B.notes.filter(n => n.deleted && n.scope === ui.board)).sort((a,b) => (b.deletedAt||'') > (a.deletedAt||'') ? 1 : -1);
 function drawBin(){ const c = trashed().length; $('#binN').style.display = c ? 'grid' : 'none'; $('#binN').textContent = c; }
 $('#bin').onclick = () => { $('#drawer').classList.add('on'); drawDrawer(); };
 $('#dx').onclick = () => $('#drawer').classList.remove('on');
@@ -429,7 +484,7 @@ function drawDrawer(){
     const d = new Date(n.deletedAt), ds = d.toDateString(), lab = ds === today ? '今天' : ds === yd ? '昨天' : `${d.getMonth()+1}/${d.getDate()}`;
     if (lab !== last) { h += `<div class="dday">${lab}</div>`; last = lab; }
     const left = Math.max(0, 30 - Math.floor((Date.now() - d.getTime()) / 864e5));
-    h += `<div class="mini ${colorOf(n)}" data-id="${n.id}" style="--r:${((n.id.charCodeAt(2)||0) % 5) - 2}deg" data-tip="${esc(n.deletedByName||'有人')} 丟的・${mdhm(n.deletedAt)}<br>還剩 ${left} 天會自動清掉"><div class="tt">${esc(n.title)}</div><div class="w">${esc(n.deletedByName||'')} ${mdhm(n.deletedAt)}</div></div>`;
+    h += `<div class="mini ${ui.mode==='stock'?zoneColor(n.zone):colorOf(n)}" data-id="${n.id}" style="--r:${((n.id.charCodeAt(2)||0) % 5) - 2}deg" data-tip="${esc(n.deletedByName||'有人')} 丟的・${mdhm(n.deletedAt)}<br>還剩 ${left} 天會自動清掉"><div class="tt">${esc(ui.mode==='stock'?`${n.name}（${stkTotal(n)}${n.unit||''}）`:n.title)}</div><div class="w">${esc(n.deletedByName||'')} ${mdhm(n.deletedAt)}</div></div>`;
   }
   $('#dl').innerHTML = h || '<div style="text-align:center;color:var(--ink3);padding:40px 0">垃圾桶是空的</div>';
   $('#dl').querySelectorAll('.mini').forEach(bindMini);
@@ -452,6 +507,11 @@ function bindMini(el){
     if (!m.moved) return;
     const dr = $('#drawer').getBoundingClientRect();
     if (e.clientX >= dr.left) { drawDrawer(); return; }       // 沒拖出抽屜
+    if (ui.mode === 'stock') {
+      const it = (B.stock||[]).find(q => q.id === el.dataset.id); it.deleted = false; el.remove(); drawStock(); drawBin(); drawDrawer();
+      try { await rpc('stockTrash', it.id, false); toast('救回來了'); } catch (err) { it.deleted = true; drawStock(); drawDrawer(); toast('沒救回來：' + err.message, true); }
+      return;
+    }
     const cvR = $('#cv').getBoundingClientRect(), n = B.notes.find(q => q.id === el.dataset.id);
     const x = Math.max(0, Math.min(W - NW, (e.clientX - cvR.left) / ui.k - NW / 2)), y = Math.max(0, (e.clientY - cvR.top) / ui.k - 30), rot = Math.round(Math.random() * 40 - 20) / 10;
     n.deleted = false; POS[n.id] = { x, y, rot }; n.z = Date.now(); el.remove(); draw(); drawDrawer();
@@ -472,9 +532,165 @@ $('#tidy').onclick = async () => {
   for (const n of list) { const p = POS[n.id]; try { await rpc('moveNote', n.id, p.x, p.y, p.rot); } catch (e) { toast('有些位置沒存到：' + e.message, true); break; } }
 };
 
+/* ── 📦 庫存表 ── */
+const ZONES = [['dry','乾貨','y'],['frozen','冷凍','b'],['chill','冷藏','g']];
+const zoneColor = z => (ZONES.find(x => x[0] === z) || ZONES[0])[2];
+const zoneName = z => (ZONES.find(x => x[0] === z) || ZONES[0])[1];
+const p2 = n => String(n).padStart(2, '0');
+const todayS = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
+const r3 = n => Math.round(n * 1000) / 1000;
+const stkTotal = it => r3((it.batches || []).reduce((s, b) => s + (+b.qty || 0), 0));
+const dnum = s => { const [y, m, d] = String(s).split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const leftDays = exp => dnum(exp) - dnum(todayS());
+const mdD = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
+function expText(b){ const l = leftDays(b.exp); return l < 0 ? `已過期 ${-l} 天` : l === 0 ? '今天到期' : l === 1 ? '明天到期' : `${l} 天後到期`; }
+function expWarn(it){
+  const bs = (it.batches || []).filter(b => b.exp && +b.qty > 0).sort((a, b) => a.exp.localeCompare(b.exp));
+  if (!bs.length) return null; const b = bs[0], l = leftDays(b.exp);
+  return l > 7 ? null : { b, l };
+}
+function stockList(zone){
+  return (B.stock || []).filter(x => !x.deleted && x.site === ui.board && x.zone === zone && (!ui.q || [x.name, x.spec].join(' ').toLowerCase().includes(ui.q)))
+    .sort((a, b) => (a.ord || 0) - (b.ord || 0));
+}
+function stockCard(it){
+  const t = stkTotal(it), w = expWarn(it), rot = ((it.id.charCodeAt(1) + it.id.charCodeAt(3)) % 5 - 2) * .5;
+  return `<div class="sc ${zoneColor(it.zone)} ${t <= 0 ? 'zero' : ''}" data-id="${it.id}" style="--r:${rot}deg">
+    <div class="sct"><b class="sn" title="${esc(it.name)}">${esc(it.name)}</b><span class="tm" title="最後修改">${mdhm(it.updated)}</span></div>
+    <div class="ss">${esc(it.spec || '')}</div>
+    ${w ? `<div class="sw ${w.l <= 0 ? 'red' : ''}">⚠ ${mdD(w.b.exp)} ${w.l < 0 ? '已過期' : w.l === 0 ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit||'')}</div>` : '<div class="sw"></div>'}
+    <div class="sq"><button data-d="-1" title="用掉 1（先扣最早那批）">－</button><span class="qv" title="點一下直接改數量（盤點）">${t}<small>${esc(it.unit || '')}</small></span><button data-d="1" title="加 1">＋</button></div>
+  </div>`;
+}
+function drawStock(){
+  const zs = ui.zone ? ZONES.filter(z => z[0] === ui.zone) : ZONES;
+  $('#stk').innerHTML = `<div class="zones ${ui.zone ? 'one' : ''}">${zs.map(([z, l]) => { const list = stockList(z);
+    return `<section class="zone z-${z}" data-zone="${z}"><header data-zh="${z}"><b>${l}</b><span>${list.length} 項</span><button class="zx">${ui.zone ? '← 回到三欄' : '⤢ 整頁'}</button></header>
+      <div class="zb" data-zb="${z}">${list.length ? list.map(stockCard).join('') : `<div class="none">${ui.q ? '找不到' : `還沒有${l}的品項<br>按右上角「＋ 新品項」，或從別欄拖過來`}</div>`}</div></section>`; }).join('')}</div>`;
+}
+$('#stk').addEventListener('click', async e => {
+  const zh = e.target.closest('[data-zh]'); if (zh) { ui.zone = ui.zone ? '' : zh.dataset.zh; drawStock(); return; }
+  const card = e.target.closest('.sc'); if (!card || ui.sdragged) return;
+  const it = (B.stock || []).find(x => x.id === card.dataset.id); if (!it) return;
+  const d = e.target.closest('[data-d]');
+  if (d) { if (+d.dataset.d < 0 && stkTotal(it) <= 0) return toast('已經是 0 了');
+    try { await rpc('stockOp', it.id, 'adjust', { delta: +d.dataset.d, today: todayS() }); } catch (err) { toast('沒改到：' + err.message, true); } return; }
+  const qv = e.target.closest('.qv');
+  if (qv) { if (qv.querySelector('input')) return;
+    qv.innerHTML = `<input type="number" step="any" min="0" value="${stkTotal(it)}">`; const inp = qv.querySelector('input'); inp.focus(); inp.select();
+    let done = false; const fin = async ok => { if (done) return; done = true; const v = inp.value;
+      if (ok && v !== '' && +v !== stkTotal(it)) { try { await rpc('stockOp', it.id, 'set', { n: +v, today: todayS() }); toast(`${it.name} 改成 ${+v}${it.unit||''}`); } catch (err) { toast('沒改到：' + err.message, true); } }
+      drawStock(); };
+    inp.onkeydown = ev => { if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); }; inp.onblur = () => fin(true);
+    return; }
+  openStock(it);
+});
+// 拖拉：換欄、換順序、丟垃圾桶
+$('#stk').addEventListener('pointerdown', e => {
+  const card = e.target.closest('.sc'); if (!card || e.button !== 0 || e.target.closest('button,input,.qv')) return;
+  const it = (B.stock || []).find(x => x.id === card.dataset.id); if (!it) return;
+  const r = card.getBoundingClientRect(), st = { sx: e.clientX, sy: e.clientY, ox: e.clientX - r.left, oy: e.clientY - r.top, moved: false, fly: null, ph: null };
+  ui.sdragged = false;
+  const mv = ev => {
+    if (!st.moved) { if (Math.hypot(ev.clientX - st.sx, ev.clientY - st.sy) < 6) return; st.moved = true; ui.sdrag = true; ui.sdragged = true;
+      st.fly = card.cloneNode(true); st.fly.classList.add('fly'); document.body.appendChild(st.fly); card.classList.add('ghost');
+      st.ph = document.createElement('div'); st.ph.className = 'ph'; }
+    st.fly.style.left = (ev.clientX - st.ox) + 'px'; st.fly.style.top = (ev.clientY - st.oy) + 'px';
+    const bin = $('#bin'), ob = hit(bin, ev.clientX, ev.clientY); bin.classList.toggle('open', ob);
+    document.querySelectorAll('.zone').forEach(z => z.classList.remove('over')); st.ph.remove();
+    if (ob) return;
+    const zb = [...document.querySelectorAll('.zb')].find(z => hit(z.parentElement, ev.clientX, ev.clientY));
+    if (zb) { zb.parentElement.classList.add('over');
+      const cards = [...zb.querySelectorAll('.sc:not(.ghost)')];
+      const before = cards.find(c => { const cr = c.getBoundingClientRect(); return ev.clientY < cr.top + cr.height / 2 && (ev.clientY > cr.top - 6 ? ev.clientX < cr.left + cr.width / 2 : true) && ev.clientY < cr.bottom; });
+      zb.querySelector('.none') && zb.querySelector('.none').remove();
+      if (before) zb.insertBefore(st.ph, before); else zb.appendChild(st.ph); }
+    autoScroll(ev.clientY);
+  };
+  const up = async ev => {
+    window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); clearInterval(scrollT);
+    if (!st.moved) return;
+    const bin = $('#bin'); bin.classList.remove('open'); document.querySelectorAll('.zone').forEach(z => z.classList.remove('over'));
+    setTimeout(() => { ui.sdragged = false; }, 50);
+    if (hit(bin, ev.clientX, ev.clientY)) { ui.sdrag = false; card.remove(); await crumple(st.fly, it); st.fly.remove(); return; }
+    st.fly.remove(); ui.sdrag = false;
+    const zb = st.ph.parentElement;
+    if (!zb) { drawStock(); return; }
+    const zone = zb.dataset.zb, sibs = [...zb.children].filter(c => c.classList.contains('sc') && !c.classList.contains('ghost') || c === st.ph);
+    const i = sibs.indexOf(st.ph), ordOf = el => { const x = (B.stock || []).find(q => q.id === (el && el.dataset.id)); return x ? (x.ord || 0) : null; };
+    const a = i > 0 ? ordOf(sibs[i - 1]) : null, b = i < sibs.length - 1 ? ordOf(sibs[i + 1]) : null;
+    const ord = a == null && b == null ? Date.now() : a == null ? b - 1000 : b == null ? a + 1000 : (a + b) / 2;
+    const moved = it.zone !== zone; it.zone = zone; it.ord = ord; drawStock();
+    try { await rpc('stockMove', it.id, zone, ord); if (moved) toast(`${it.name} 移到「${zoneName(zone)}」`); } catch (err) { toast('沒存到：' + err.message, true); }
+  };
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+});
+// 點開品項：每一批的進貨日、數量、效期，進貨、用完
+function openStock(it, keep){
+  ui.stkOpen = it.id;
+  const keepVals = keep && $('#siQ') ? { q: $('#siQ').value, i: $('#siI').value, e: $('#siE').value } : null;
+  const bs = (it.batches || []).slice().sort((a, b) => (a.in || '').localeCompare(b.in || ''));
+  pop(`<button class="x">✕</button>
+    <div class="meta"><span>📦 ${esc(it.site)}・${zoneName(it.zone)}</span><span style="margin-left:auto">最後修改 ${mdhm(it.updated)}</span></div>
+    <h2 style="margin-top:6px">${esc(it.name)} <span style="font-size:1rem;color:var(--ink3);font-weight:500">${esc(it.spec || '')}</span></h2>
+    <div style="font-size:1.6rem;font-weight:800">${stkTotal(it)} <span style="font-size:1rem">${esc(it.unit || '')}</span></div>
+    <div class="sec"><b>每一批（先進先出：用掉時會先扣最上面那批）</b>
+      ${bs.length ? `<table class="bt"><tr><th>進貨日</th><th>數量</th><th>效期</th><th></th></tr>${bs.map(b => { const l = b.exp ? leftDays(b.exp) : null;
+        return `<tr><td>${mdD(b.in) || '—'}</td><td>${b.qty} ${esc(it.unit || '')}</td><td>${b.exp ? `${mdD(b.exp)} <span class="${l <= 0 ? 'red' : l <= 7 ? 'amb' : ''}">${expText(b)}</span>` : '<span style="color:var(--ink3)">沒填</span>'}</td>
+          <td style="text-align:right"><button data-used="${b.id}" title="這批全部用完了">用完了</button></td></tr>`; }).join('')}</table>` : '<div class="meta" style="margin-top:6px">目前沒有庫存</div>'}
+      <div class="inrow"><label>進貨數量<input class="inp" id="siQ" type="number" step="any" min="0" placeholder="例如 3"></label>
+        <label>進貨日<input class="inp" id="siI" type="date" value="${todayS()}"></label>
+        <label>效期（可不填）<input class="inp" id="siE" type="date"></label>
+        <button class="btn pri" id="siGo" style="height:40px">＋ 進貨</button></div>
+      <div class="meta" style="margin-top:6px">有填效期的，到期前 7 天會提醒據點的所有人。</div></div>
+    <div class="sec"><b>品項資料</b>
+      <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">品名<input class="inp" id="seN" value="${esc(it.name)}"></label><label class="lab" style="margin:0">規格（可不填）<input class="inp" id="seS" value="${esc(it.spec || '')}" placeholder="例如 1kg/包"></label></div>
+      <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">單位（自己打）<input class="inp" id="seU" value="${esc(it.unit || '')}" placeholder="包、箱、kg…"></label><label class="lab" style="margin:0">放在<select class="inp" id="seZ">${ZONES.map(([z, l]) => `<option value="${z}" ${it.zone === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form');
+  if (keepVals) { $('#siQ').value = keepVals.q; $('#siI').value = keepVals.i; $('#siE').value = keepVals.e; }
+  $('#siGo').onclick = async () => {
+    const q = +$('#siQ').value; if (!(q > 0)) return toast('請填進貨數量', true);
+    const inD = $('#siI').value || todayS(), exp = $('#siE').value || '';
+    if (exp && exp < inD) return toast('效期比進貨日還早，請再確認', true);
+    try { await rpc('stockOp', it.id, 'add', { b: { in: inD, qty: q, exp }, today: todayS() }); $('#siQ').value = ''; $('#siE').value = ''; toast(`進貨 ${q}${it.unit || ''}${exp ? `，效期 ${mdD(exp)}` : ''}`); }
+    catch (err) { toast('沒存到：' + err.message, true); }
+  };
+  document.querySelectorAll('[data-used]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定？'; return; }
+    try { await rpc('stockOp', it.id, 'used', { bid: b.dataset.used, today: todayS() }); toast('那批已經清掉'); } catch (err) { toast('沒存到：' + err.message, true); }
+  });
+  $('#seGo').onclick = async () => {
+    const n = $('#seN').value.trim(); if (!n) return toast('品名要寫', true);
+    try { await rpc('stockSave', { name: n, spec: $('#seS').value.trim(), unit: $('#seU').value.trim(), zone: $('#seZ').value }, it.id); toast('已儲存'); } catch (err) { toast('沒存到：' + err.message, true); }
+  };
+  $('#seDel').onclick = async () => {
+    const b = $('#seDel'); if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定丟掉？'; return; }
+    closePop(); const card = document.querySelector(`.sc[data-id="${it.id}"]`);
+    if (card) await crumple(card, it); else { try { await rpc('stockTrash', it.id, true); } catch (err) { toast(err.message, true); } }
+  };
+}
+function openStockNew(){
+  pop(`<button class="x">✕</button><h2 style="font-size:1.2rem">新增品項到「📦 ${esc(ui.board)}」</h2>
+    <div class="cols2"><label class="lab">品名<input class="inp" id="snN" placeholder="例如：凍番茄"></label><label class="lab">規格（可不填）<input class="inp" id="snS" placeholder="例如：1kg/包"></label></div>
+    <div class="cols2"><label class="lab">放在<select class="inp" id="snZ">${ZONES.map(([z, l]) => `<option value="${z}" ${ui.zone === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="lab">單位（自己打）<input class="inp" id="snU" placeholder="包、箱、kg…"></label></div>
+    <div class="cols2"><label class="lab">現在數量<input class="inp" id="snQ" type="number" step="any" min="0" placeholder="例如 3"></label><label class="lab">效期（可不填）<input class="inp" id="snE" type="date"></label></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="snX">取消</button><button class="btn pri" id="snGo">新增</button></div>`, 'form');
+  setTimeout(() => $('#snN').focus(), 100);
+  $('#snX').onclick = closePop;
+  $('#snGo').onclick = async () => {
+    const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
+    const q = +$('#snQ').value || 0, exp = $('#snE').value || '', zone = $('#snZ').value;
+    const ords = (B.stock || []).filter(x => x.site === ui.board && x.zone === zone).map(x => x.ord || 0);
+    const batches = q > 0 ? [{ id: Math.random().toString(36).slice(2, 9), in: todayS(), qty: q, exp }] : [];
+    const b = $('#snGo'); b.disabled = true;
+    try { await rpc('stockSave', { name: n, spec: $('#snS').value.trim(), unit: $('#snU').value.trim(), zone, site: ui.board, batches, ord: (ords.length ? Math.max(...ords) : 0) + 1000 }); closePop(); toast(`新增了「${n}」`); }
+    catch (err) { toast('沒存到：' + err.message, true); b.disabled = false; }
+  };
+}
+
 /* ── 彈出：看便條、編輯、紀錄 ── */
 function pop(html, cls){ const p = $('#pop'); p.className = 'pop ' + (cls || ''); p.innerHTML = html; $('#scrim').classList.add('on'); const x = p.querySelector('.x'); if (x) x.onclick = closePop; }
-function closePop(){ $('#scrim').classList.remove('on'); }
+function closePop(){ $('#scrim').classList.remove('on'); ui.stkOpen = ''; }
 $('#scrim').onclick = e => { if (e.target.id === 'scrim') closePop(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#scrim').classList.contains('on')) closePop(); else $('#drawer').classList.remove('on'); } });
 // 兩個版本差在哪
@@ -545,17 +761,18 @@ function openEditor(n){
     } catch (e) { toast('沒存到：' + e.message, true); b.disabled = false; b.textContent = '再試一次'; }
   };
 }
-$('#add').onclick = () => openEditor({ scope: ui.board });
+$('#add').onclick = () => ui.mode === 'stock' ? openStockNew() : openEditor({ scope: ui.board });
 
 /* ── 資料 ── */
 function apply(x){
-  B = { notes: x.notes || [], me: x.me, sites: x.sites || [], fresh: x.fresh || [] };
+  B = { notes: x.notes || [], stock: x.stock || [], me: x.me, sites: x.sites || [], fresh: x.fresh || [] };
   // 雲端位置更新後，清掉本機暫存
   for (const n of B.notes) { const p = POS[n.id]; if (p && n.x != null && Math.abs(n.x - p.x) < 1 && Math.abs(n.y - p.y) < 1) delete POS[n.id]; }
   $('#wait').style.display = B.me ? 'none' : 'grid';
   if (!B.me) $('#wait').textContent = '請先在清單登入，便籤才看得到';
-  drawTop(); fit(); draw();
+  drawTop(); fit(); if (!ui.sdrag) redraw();
   if ($('#drawer').classList.contains('on')) drawDrawer();
+  if (ui.stkOpen && $('#scrim').classList.contains('on')) { const it = (B.stock||[]).find(q => q.id === ui.stkOpen); if (it && !it.deleted) openStock(it, true); }
   const op = $('#pop'); if ($('#scrim').classList.contains('on') && op._n) {}
 }
 window.dl.onEvent(e => {
@@ -568,7 +785,7 @@ api('board/init').then(x => {
   if (x.prefill) openEditor({ title: x.prefill.title || '', scope: ui.board });
   setTimeout(() => { if (!B.me) $('#wait').textContent = '請先在清單登入，便籤才看得到'; }, 4000);
 });
-window.__board = { apply, get ui(){ return ui; }, uiRef: ui, openNote, openEditor, drawDrawer, B: () => B };
+window.__board = { openStock, openStockNew, drawStock, apply, get ui(){ return ui; }, uiRef: ui, openNote, openEditor, drawDrawer, B: () => B };
 </script>
 </body>
 </html>

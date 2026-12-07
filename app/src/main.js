@@ -604,8 +604,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -692,7 +692,7 @@ function tick() {
       }
     }
     if (watchSent(d, nowMin)) changed = true;
-    askUpdate(); prefsCheck();
+    askUpdate(); prefsCheck(); stockCheck();
     if (changed) save();
   } catch (e) { logError('tick：' + (e.stack || e)); }
 }
@@ -1030,9 +1030,40 @@ function prefsApply(p) {
   } finally { prefsApplying = false; }
 }
 
+// ───────── 庫存到期提醒：到期前 7 天問一次、到期當天再問一次，據點的所有人都會收到 ─────────
+const dnumS = s => { const [y, m, d] = String(s).split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const mdS = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
+function stockCheck() {
+  const me = BOARD.me; if (!me) return;
+  const ds = d2s(today()), mine = new Set([me.site, ...(me.sites || [])]);
+  const valid = new Set();
+  D.stkShown = D.stkShown || {};
+  for (const it of BOARD.stock || []) {
+    if (it.deleted || !mine.has(it.site)) continue;
+    for (const b of it.batches || []) {
+      if (!b.exp || !(+b.qty > 0)) continue;
+      const left = dnumS(b.exp) - dnumS(ds);
+      const stage = left <= 0 && !b.a2 ? 2 : left <= 7 && left > 0 && !b.a1 ? 1 : 0;
+      if (!stage) continue;
+      const key = `stk|${it.id}|${b.id}|${stage}`; valid.add(key);
+      if (ALARMS.has(key) || D.stkShown[key] === ds) continue;   // 今天問過了（按掉沒回答的話，明天再問）
+      D.stkShown[key] = ds;
+      showAlarm({ key, id: '__stock', occ: ds, phase: 'stock', stage, item: it.id, batch: b.id,
+        name: `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`,
+        label: `${mdS(b.in)} 進貨的 ${b.qty}${it.unit || ''}，${left < 0 ? `已經過期 ${-left} 天（${mdS(b.exp)}）` : left === 0 ? `今天（${mdS(b.exp)}）到期` : `${mdS(b.exp)} 到期（還有 ${left} 天）`}`,
+        site: it.site, note: '', remind: '', due: '', action: false });
+    }
+  }
+  // 別人已經回答了 → 這台的卡片拿掉
+  let gone = false;
+  for (const k of [...ALARMS.keys()]) if (k.startsWith('stk|') && !valid.has(k)) { ALARMS.delete(k); gone = true; }
+  if (gone) sendAlarms();
+  for (const k of Object.keys(D.stkShown)) if (D.stkShown[k] < d2s(addDays(today(), -30))) delete D.stkShown[k];
+}
+
 // ───────── 據點便籤白板（大視窗）─────────
 // 白板視窗不自己登入：要做的雲端動作都轉給主清單（已經登入的那個）去做
-let boardWin = null, BOARD = { notes: [], me: null, sites: [], fresh: [] }, boardPrefill = null;
+let boardWin = null, BOARD = { notes: [], stock: [], me: null, sites: [], fresh: [] }, boardPrefill = null;
 const RPC = new Map(); let rpcN = 0;
 function openBoard(prefill) {
   boardPrefill = prefill || null;
@@ -1209,7 +1240,7 @@ const API = {
     send({ kind: 'refresh' }); return { ok: true };
   },
   'board/open'(b) { openBoard(b.prefill); return { ok: true }; },
-  'board/notes'(b) { BOARD = { notes: b.notes || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [] }; boardSend({ kind: 'notes', ...BOARD }); return { ok: true }; },
+  'board/notes'(b) { BOARD = { notes: b.notes || [], stock: b.stock || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [] }; boardSend({ kind: 'notes', ...BOARD }); stockCheck(); return { ok: true }; },
   'board/init'() { const p = boardPrefill; boardPrefill = null; return { ...BOARD, prefill: p }; },
   'board/rpc'(b) {
     if (!win || win.isDestroyed()) return { ok: false, msg: '清單沒有開' };
@@ -1235,6 +1266,13 @@ const API = {
   'alarm/list'() { return { list: [...ALARMS.values()], snoozeMin: +S().snoozeMin || 10 }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
+    if (card.phase === 'stock') {
+      // 右滑：那批用完了；左滑：還有（到期當天再問一次）
+      if (b.act === 'open') { openBoard(); return { ok: true }; }
+      const args = b.act === 'done' ? [card.item, 'used', { bid: card.batch, today: d2s(today()) }] : [card.item, 'ack', { bid: card.batch, stage: card.stage, today: d2s(today()) }];
+      send({ kind: 'rpc', id: 0, fn: 'stockOp', args });
+      dropAlarm(b.key); return { ok: true };
+    }
     if (card.phase === 'update') {
       if (b.act === 'done') { dropAlarm(b.key); installUpdate(); }
       else if (b.act === 'open') showWindow();
@@ -1357,23 +1395,16 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  const log = (...a) => console.log('T', ...a);
-  const now = new Date(), hm = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`, nm = now.getHours() * 60 + now.getMinutes();
-  D.tasks.push({ note: '', monthday: 1, date: '', action: blankAction(), id: 'r1', name: '交成本表', freq: 'daily', days: [0,1,2,3,4,5,6], created: '2025-01-01', remind: hm(Math.max(0, nm - 1)), due: hm(Math.min(1439, nm + 30)) });
-  save(); tick(); await wait(1500);
-  const ds = d2s(today()), key = 'r1|' + ds;
-  log('alarms', [...ALARMS.keys()].join(','));
-  await alarmWin.webContents.executeJavaScript(`document.querySelector('#bl').click(); 1`); await wait(500);
-  fs.writeFileSync(path.join(dir, 's1.png'), (await alarmWin.webContents.capturePage()).toPNG());
-  await alarmWin.webContents.executeJavaScript(`document.querySelector('[data-m="30"]').click(); 1`); await wait(800);
-  const st = alarmState(key); log('snooze min', Math.round((st.snoozeUntil - Date.now()) / 60000));
-  // 再叫出來 → 先不要吵我
-  st.snoozeUntil = Date.now() - 1000; tick(); await wait(1200);
-  await alarmWin.webContents.executeJavaScript(`document.querySelector('#bl').click(); setTimeout(()=>document.querySelector('#pkq').click(),300); 1`); await wait(1200);
-  log('quiet', st.quiet, 'alarms', ALARMS.size);
-  tick(); await wait(300); log('after tick still quiet, alarms', ALARMS.size);
-  // 截止前 5 分鐘：還是要提醒
-  const t = D.tasks.find(x => x.id === 'r1'); t.due = hm(Math.min(1439, nm + 3)); tick(); await wait(800);
-  log('final fired', [...ALARMS.values()].map(c => c.phase).join(','));
+  const ds = n => d2s(addDays(today(), n));
+  const stock = [{ id: 's1', name: '凍番茄', spec: '1kg/包', unit: '包', zone: 'frozen', site: '林口', batches: [{ id: 'b1', in: ds(0), qty: 3, exp: ds(1) }, { id: 'b2', in: ds(1), qty: 2, exp: ds(30) }] },
+                 { id: 's2', name: '冷凍水餃', unit: '箱', zone: 'frozen', site: '林口', batches: [{ id: 'b3', in: ds(-10), qty: 1, exp: ds(-1), a1: true }] },
+                 { id: 's3', name: '崇光的東西', unit: '包', zone: 'dry', site: '崇光', batches: [{ id: 'b4', in: ds(0), qty: 1, exp: ds(1) }] }];
+  API['board/notes']({ notes: [], stock, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口', '崇光'] });
+  await wait(1500);
+  console.log('T alarms', [...ALARMS.values()].map(c => `${c.phase}:${c.name}:${c.stage}`).join(' | '));
+  fs.writeFileSync(path.join(dir, 'a1.png'), (await alarmWin.webContents.capturePage()).toPNG());
+  // 別人回答了 → 卡片消失
+  stock[0].batches[0].a1 = true; API['board/notes']({ notes: [], stock, me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: [] });
+  console.log('T after other answered', [...ALARMS.keys()].join(','));
   quitting = true; app.exit(0);
 }
