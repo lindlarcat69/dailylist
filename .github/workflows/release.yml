@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   windows:
@@ -45,3 +46,5 @@ jobs:
         run: |
           v=$(node -p "require('./package.json').version")
           gh release edit "v$v" --draft=false --latest
+          # 把安裝檔放到固定網址（GitHub Pages 的 /update/）
+          gh workflow run pages.yml --ref main

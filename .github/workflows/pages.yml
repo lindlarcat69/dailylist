@@ -24,6 +24,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rm -rf web/src
+      - name: 帶上最新版安裝檔（固定網址 /update/DailyList-Setup.exe）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p web/update
+          gh release download --repo "${{ github.repository }}" --pattern '*.exe' --pattern 'latest.yml' -D web/update
+          cd web/update
+          for f in DailyList-Setup-*.exe; do [ -e "$f" ] && cp "$f" DailyList-Setup.exe; done
+          ls -la
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

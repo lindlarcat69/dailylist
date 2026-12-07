@@ -605,8 +605,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -704,6 +704,10 @@ function notify(title, body) {
   const n = new Notification({ title, body: body || '', icon: ICON, silent: false });
   n.on('click', () => showWindow()); n.show();
 }
+// 指派相關的回報：用右下角的小卡片（Windows 通知常被專注模式藏起來，卡片一定看得到）
+function infoCard(tag, name, label) {
+  showAlarm({ key: 'info|' + Date.now() + Math.random().toString(36).slice(2, 6), id: '__info', occ: d2s(today()), phase: 'info', tag, name, label: label || '', note: '', remind: '', due: '', action: false });
+}
 function buildAsg() {
   const c = D.asgCache || {}, uid = D.cloud && D.cloud.uid;
   if (!uid || c.uid !== uid) { ASG = []; SENT = []; return; }
@@ -751,7 +755,7 @@ function watchSent(d, nowMin) {
       const k = `${a.id}|${u}|${ds}`; if (D.asgWarned[k]) continue;
       D.asgWarned[k] = 1; changed = true; late.push((a.toNames || {})[u] || '?');
     }
-    if (late.length) { notify('⚠ 逾時未完成：' + (t.name || ''), `${late.join('、')} 還沒完成（${t.due} 截止）`); send({ kind: 'refresh' }); }
+    if (late.length) { infoCard('⚠ 逾時還沒完成', t.name || '', `${late.join('、')} 還沒完成（${t.due} 截止）`); send({ kind: 'refresh' }); }
   }
   const ks = Object.keys(D.asgWarned); if (ks.length > 400) ks.slice(0, ks.length - 300).forEach(k => delete D.asgWarned[k]);
   return changed;
@@ -777,14 +781,14 @@ function asgSync(b) {
     for (const occ of ((D.overdue || {})[id] || [])) if (!has('done', id, occ) && !mine[occ]) push.push({ id: a.id, occ, s: 'overdue' });
     if (!D.asgSeen[a.id]) { D.asgSeen[a.id] = Date.now(); if (a.from !== uid && recent(a.created)) fresh.push(a); }
   }
-  for (const a of fresh) notify(`📋 ${a.fromName || '有人'} 指派給你`, `${(a.task || {}).name || ''}　${freqLabel(a.task || {})}${(a.task || {}).due ? '，' + a.task.due + ' 前' : ''}`);
+  for (const a of fresh) infoCard(`📋 ${a.fromName || '有人'} 指派給你`, (a.task || {}).name || '', `${freqLabel(a.task || {})}${(a.task || {}).due ? '，' + a.task.due + ' 前' : ''}${(a.task || {}).freq === 'once' && a.task.date ? `（${mdw(s2d(a.task.date))}）` : ''}`);
   // 我指派出去的：有人剛完成 → 通知我
   if (prev) for (const a of D.asgCache.sent) {
     const old = (prev.sent || []).find(x => x.id === a.id); if (!old) continue;
     for (const [u, m] of Object.entries(a.st || {})) {
       if (u === uid) continue;
       for (const [occ, v] of Object.entries(m || {})) if (v && v.s === 'done' && !(((old.st || {})[u] || {})[occ] || {}).s)
-        notify(`✓ ${(a.toNames || {})[u] || '?'} 完成了`, (a.task || {}).name || '');
+        infoCard(`✓ ${(a.toNames || {})[u] || '?'} 完成了`, (a.task || {}).name || '', v.at ? `${md(new Date(v.at))} ${pad(new Date(v.at).getHours())}:${pad(new Date(v.at).getMinutes())} 打勾` : '');
     }
   }
   applying = true; try { save(); } finally { applying = false; }
@@ -932,7 +936,10 @@ let updateReady = null;
 let startupWindow = true;   // 剛打開的這段時間發現新版：直接更新並自動重開
 function setupUpdater() {
   if (!autoUpdater || !app.isPackaged) return;
+  // 更新檔放在固定的網址（學校網路只要允許這一個網址，不會每版都換路徑）
+  try { autoUpdater.setFeedURL({ provider: 'generic', url: 'https://lindlarcat69.github.io/dailylist/update' }); } catch (e) { logError('更新網址：' + e); }
   autoUpdater.autoDownload = true;
+  autoUpdater.disableDifferentialDownload = true;   // 檔名固定後，差異下載會拿錯舊檔，一律整個下載比較保險
   autoUpdater.autoInstallOnAppQuit = true;
   setTimeout(() => { startupWindow = false; }, 3 * 60 * 1000);
   autoUpdater.on('update-available', info => { if (startupWindow) send({ kind: 'updating', version: info.version }); });
@@ -1275,6 +1282,7 @@ const API = {
   'alarm/list'() { return { list: [...ALARMS.values()], snoozeMin: +S().snoozeMin || 10 }; },
   'alarm/act'(b) {
     const card = ALARMS.get(b.key); if (!card) return { ok: false };
+    if (card.phase === 'info') { if (b.act === 'open' || b.act === 'snooze') showWindow(); dropAlarm(b.key); return { ok: true }; }
     if (card.phase === 'stock') {
       // 右滑：那批用完了；左滑：還有（到期當天再問一次）
       if (b.act === 'open') { openBoard(); return { ok: true }; }
@@ -1404,23 +1412,12 @@ else {
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(2500);
-  const y = new Date(Date.now() - 864e5).toISOString();
-  const N = (id, o) => ({ id, author: 'x', authorName: '小美', authorSite: '林口', created: y, updated: y, updatedBy: 'x', updatedByName: '小美', confirms: {}, tags: [], cond: '', scope: 'all', cat: '報修', ...o });
-  const notes = [N('n1', { title: '冷凍庫門關不緊', cond: '照片如下，總務說下週來修', imgs: ['i1', 'i2'], x: 40, y: 40 }), N('n2', { title: '沒有圖片的便條', cond: '對照用', cat: '行政', x: 310, y: 40 })];
-  API['board/notes']({ notes, stock: [], me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
-  openBoard(); await wait(1500);
-  global.__testImg = await boardWin.webContents.executeJavaScript(`(()=>{const c=document.createElement('canvas');c.width=400;c.height=300;const g=c.getContext('2d');const gr=g.createLinearGradient(0,0,400,300);gr.addColorStop(0,'#7aa7d9');gr.addColorStop(1,'#e6c27a');g.fillStyle=gr;g.fillRect(0,0,400,300);g.fillStyle='#fff';g.font='bold 48px sans-serif';g.fillText('照片',140,170);return c.toDataURL('image/jpeg',.8)})()`);
-  boardWin.setSize(1300, 820); await boardWin.webContents.executeJavaScript(`__board.apply(__board.B()); 1`).catch(()=>{});
-  API['board/notes']({ notes, stock: [], me: { uid: 'me', name: '黃杰', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
+  D.cloud.uid = 'me'; D.cloud.localOnly = true;
+  const ds = d2s(today()), base = { id: 'a1', from: 'me', to: ['x'], toNames: { x: '王營養師' }, task: { name: '下午三點前傳食登表', freq: 'once', date: ds, due: '15:00' }, st: {} };
+  asgSync({ uid: 'me', toMe: [], sent: [base] });
+  asgSync({ uid: 'me', toMe: [], sent: [{ ...base, st: { x: { [ds]: { s: 'done', at: new Date().toISOString() } } } }] });
   await wait(1500);
-  const shot = async n => fs.writeFileSync(path.join(dir, n + '.png'), (await boardWin.webContents.capturePage()).toPNG());
-  await shot('i1');
-  await boardWin.webContents.executeJavaScript(`__board.openNote(__board.B().notes[0]); 1`); await wait(800); await shot('i2');
-  await boardWin.webContents.executeJavaScript(`__board.openEditor(__board.B().notes[0]); 1`); await wait(500);
-  // 模擬貼上一張圖
-  await boardWin.webContents.executeJavaScript(`(async()=>{const c=document.createElement('canvas');c.width=800;c.height=600;c.getContext('2d').fillStyle='#c55';c.getContext('2d').fillRect(0,0,800,600);
-    const b=await new Promise(r=>c.toBlob(r,'image/png'));const f=new File([b],'x.png',{type:'image/png'});const dt=new DataTransfer();dt.items.add(f);
-    document.querySelector('#pop').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));})(); 1`); await wait(1500); await shot('i3');
-  await boardWin.webContents.executeJavaScript(`document.querySelector('#eGo').click(); 1`); await wait(1500);
+  console.log('T', [...ALARMS.values()].map(c => c.phase + ':' + c.tag + ':' + c.name + ':' + c.label).join(' | '));
+  fs.writeFileSync(path.join(dir, 'f1.png'), (await alarmWin.webContents.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }
