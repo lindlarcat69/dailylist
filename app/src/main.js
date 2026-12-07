@@ -951,8 +951,8 @@ function setupUpdater() {
     autoUpdater.autoDownload = false;
     autoUpdater.on('update-available', info => updFailCard(info.version));
     autoUpdater.on('error', e => logError('檢查更新：' + (e && e.message || e)));
-    const chk = () => autoUpdater.checkForUpdates().catch(() => {});
-    setTimeout(chk, 5000); setInterval(chk, 60 * 60 * 1000);
+    const chk = () => { const td = d2s(new Date()); if (D.autoChk === td) return; D.autoChk = td; save(); autoUpdater.checkForUpdates().catch(() => {}); };
+    setTimeout(chk, 5000); setInterval(chk, 60 * 60 * 1000);   // 一天只提醒一次
     return;
   }
   autoUpdater.autoDownload = true;
@@ -979,11 +979,15 @@ function setupUpdater() {
     }
   });
   const check = () => autoUpdater.checkForUpdates().catch(e => logError('檢查更新：' + (e && e.message || e)));
-  setTimeout(check, 1500);              // 一打開就檢查
-  // 開著的時候每 10 分鐘檢查一次；電腦從睡眠醒來、打開清單時也檢查（5 分鐘內不重複）
-  let lastCheck = Date.now();
-  const soon = () => { if (Date.now() - lastCheck > 5 * 60 * 1000) { lastCheck = Date.now(); check(); } };
-  setInterval(() => { lastCheck = Date.now(); check(); }, 10 * 60 * 1000);
+  // 自動檢查一天只一次（大家覺得太常更新很煩）：每天第一次打開、或早上 6 點以後第一次醒來時檢查。
+  // 想馬上更新的人：齒輪 › 其他 ›「檢查更新」，隨時都可以。
+  const soon = () => {
+    const now = new Date(), td = d2s(now);
+    if (D.autoChk === td || now.getHours() < 6) return;
+    D.autoChk = td; save(); check();
+  };
+  setTimeout(soon, 1500);
+  setInterval(soon, 30 * 60 * 1000);
   try { require('electron').powerMonitor.on('resume', () => setTimeout(soon, 20000)); require('electron').powerMonitor.on('unlock-screen', () => setTimeout(soon, 5000)); } catch (e) {}
   updSoon = soon;
 }
@@ -1349,7 +1353,7 @@ const API = {
     if (card.phase === 'update') {
       if (b.act === 'done') { dropAlarm(b.key); installUpdate(); }
       else if (b.act === 'open') showWindow();
-      else { updLater = Date.now() + 60 * 60 * 1000; dropAlarm(b.key); }
+      else { const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(6, 0, 0, 0); updLater = +t; dropAlarm(b.key); }   // 今天不再問；關掉清單或關機時會自己裝好
       return { ok: true };
     }
     const t = task(card.id); const st = alarmState(b.key);
