@@ -68,3 +68,40 @@ export function planLine(it) {
   const sum = r3(ps.reduce((s, p) => s + (+p.qty || 0), 0));
   return { first: ps[0], n: ps.length, sum, after: r3(total(it) - sum) };
 }
+
+/* ── 所有改庫存的動作都走這一份（電腦、白板、手機共用），順便記下異動紀錄 ── */
+const OP_NAME = { adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除' };
+export const HIST_MAX = 40;
+export function pushHist(hist, e) { return [e, ...(hist || [])].slice(0, HIST_MAX); }
+/**
+ * cur：資料庫裡目前的品項；回傳要寫回去的欄位（沒變就回傳 null）
+ * who：做這件事的人的名字；today：YYYY-MM-DD
+ */
+export function applyOp(cur, op, a, who, today) {
+  let bs = cur.batches || [], plans = cur.plans || [];
+  const now = new Date().toISOString(), before = total(cur);
+  const out = { updated: now };
+  let note = '';
+  if (op === 'plan') { const p = { id: bid(), date: a.p.date, qty: Math.max(0, +a.p.qty || 0), note: a.p.note || '', by: who || '' }; out.plans = [...plans, p]; note = `${p.date.slice(5).replace('-', '/')} -${p.qty}${p.note ? ' ' + p.note : ''}`; }
+  else if (op === 'unplan') { const p = plans.find(x => x.id === a.pid); if (!p) return null; out.plans = plans.filter(x => x.id !== a.pid); note = `${p.date.slice(5).replace('-', '/')} -${p.qty}`; }
+  else if (op === 'applyPlans') { const r = applyPlans(bs, plans, cur.plog || [], today, who); if (!r.done.length) return null;
+    Object.assign(out, { batches: r.batches, plans: r.plans, plog: r.log }); note = r.done.map(d => `-${d.took}${d.note ? ' ' + d.note : ''}`).join('、'); }
+  else if (op === 'adjust') out.batches = adjust(bs, a.delta, today);
+  else if (op === 'set') out.batches = setTotal(bs, a.n, today);
+  else if (op === 'add') { out.batches = addBatch(bs, a.b); note = a.b.exp ? `效期 ${a.b.exp}` : ''; }
+  else if (op === 'used') { const b = bs.find(x => x.id === a.bid); out.batches = bs.filter(x => x.id !== a.bid); note = b ? `${b.in || ''} 那批` : ''; }
+  else if (op === 'ack') { out.batches = bs.map(b => b.id === a.bid ? { ...b, ['a' + a.stage]: true } : b); return out; }   // 回答「還有」：不算異動
+  else if (op === 'editBatch') out.batches = bs.map(b => b.id === a.bid ? { ...b, ...a.patch, qty: Math.max(0, +a.patch.qty || 0) } : b).filter(b => b.qty > 0);
+  else throw new Error('不認得的動作：' + op);
+  const after = out.batches ? total({ batches: out.batches }) : before;
+  out.hist = pushHist(cur.hist, { at: now, by: who || '', op, what: OP_NAME[op] || op, from: before, to: after, note });
+  return out;
+}
+/** 改品項資料（品名、單位、放哪一欄）的紀錄 */
+export function editHist(cur, body, who) {
+  const L = { name: '品名', spec: '規格', unit: '單位', zone: '放在' }, ch = [];
+  for (const k of Object.keys(L)) if ((cur[k] || '') !== (body[k] || '')) ch.push(`${L[k]}：${cur[k] || '（空）'} → ${body[k] || '（空）'}`);
+  if (!ch.length) return null;
+  const t = total(cur);
+  return pushHist(cur.hist, { at: new Date().toISOString(), by: who || '', op: 'edit', what: '改品項資料', from: t, to: t, note: ch.join('、') });
+}

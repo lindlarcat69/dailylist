@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence,
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { initializeFirestore, doc, getDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc, getDocs, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { initializeFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc, getDocs, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import * as SL from '../../app/scripts/stocklib.js';
 
 const CONFIG = {
@@ -219,16 +219,7 @@ async function stockOp(id, op, a, quiet) {
   try {
     await runTransaction(db, async tx => {
       const ref = doc(db, 'stock', id), cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      let bs = cur.data().batches || []; const td = d2s(today()), now = new Date().toISOString();
-      if (op === 'plan') { tx.update(ref, { plans: [...(cur.data().plans || []), { id: SL.bid(), date: a.p.date, qty: Math.max(0, +a.p.qty || 0), note: a.p.note || '', by: me.name || '' }], updated: now }); return; }
-      if (op === 'unplan') { tx.update(ref, { plans: (cur.data().plans || []).filter(p => p.id !== a.pid), updated: now }); return; }
-      if (op === 'applyPlans') { const r = SL.applyPlans(bs, cur.data().plans || [], cur.data().plog || [], td, me.name || ''); if (!r.done.length) return;
-        tx.update(ref, { batches: r.batches, plans: r.plans, plog: r.log, updated: now }); return; }
-      if (op === 'adjust') bs = SL.adjust(bs, a.delta, td);
-      else if (op === 'set') bs = SL.setTotal(bs, a.n, td);
-      else if (op === 'add') bs = SL.addBatch(bs, a.b);
-      else if (op === 'used') bs = bs.filter(b => b.id !== a.bid);
-      tx.update(ref, { batches: bs, updated: new Date().toISOString() });
+      const up = SL.applyOp(cur.data(), op, a, me.name || '', d2s(today())); if (up) tx.update(ref, up);
     });
     return true;
   } catch (e) { if (!quiet) toast('沒存到：' + (e.code || e.message), true); return false; }
@@ -291,6 +282,7 @@ function stockSheet(it) {
     <div class="form3"><label>哪一天<input id="spD" type="date" value="${d2s(new Date(today().getTime() + 864e5))}" min="${td}"></label><label>扣多少<input id="spQ" type="number" inputmode="decimal" placeholder="1"></label><label>原因<input id="spN" placeholder="可不填"></label></div>
     <button class="pri big" id="spGo">＋ 預計扣除</button>
     ${(it.plog || []).length ? `<p class="muted" style="font-size:.8rem">已自動扣過：${it.plog.slice(0, 5).map(l => `${mdS(l.date)} -${l.took}${esc(it.unit || '')}${l.note ? ' ' + esc(l.note) : ''}`).join('・')}</p>` : ''}
+    ${(it.hist || []).length ? `<details style="margin-top:10px"><summary class="muted" style="font-size:.85rem">📜 異動紀錄（${it.hist.length}）</summary>${it.hist.map(h => `<p class="muted" style="font-size:.8rem;margin:4px 0">${mdhm(h.at)}・${esc(h.by || '')}・${esc(h.what)}${h.note ? '・' + esc(h.note) : ''}${h.from === h.to ? '' : `（${h.from} → ${h.to}）`}</p>`).join('')}</details>` : ''}
     <button class="item muted" id="siX" style="margin-top:6px">關閉</button></div>`;
   m.classList.add('on');
   m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
@@ -447,6 +439,21 @@ function help() {
   $('#hX').onclick = () => m.classList.remove('on');
 }
 
+/* 回報手機版最後上線和錯誤（只有錯誤訊息），給管理者在電腦版「成員管理」看 */
+const WERR = [];
+window.addEventListener('error', e => { WERR.push({ t: new Date().toISOString(), m: String(e.message || e.error || '').slice(0, 300) }); });
+window.addEventListener('unhandledrejection', e => { WERR.push({ t: new Date().toISOString(), m: String(e.reason && e.reason.message || e.reason || '').slice(0, 300) }); });
+let healthAt = 0;
+async function webHealth() {
+  if (!me || !me.uid || Date.now() - healthAt < 10 * 60 * 1000 && !WERR.length) return; healthAt = Date.now();
+  try {
+    const ref = doc(db, 'health', me.uid), c = await getDoc(ref), old = (c.exists() && c.data().web && c.data().web.errs) || [];
+    const errs = WERR.splice(0).reverse(), now = new Date().toISOString();
+    await setDoc(ref, { name: me.name || '', at: now, web: { at: now, ua: navigator.userAgent.slice(0, 120), errs: [...errs, ...old].slice(0, 30) } }, { merge: true });
+  } catch (e) { console.warn(e); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) webHealth(); });
+setInterval(() => { if (!document.hidden) webHealth(); }, 10 * 60 * 1000);
 onAuthStateChanged(auth, async u => {
   if (unsub) { unsub(); unsub = null; }
   if (unsubAsg) { unsubAsg(); unsubAsg = null; } ASG = [];
@@ -459,6 +466,7 @@ onAuthStateChanged(auth, async u => {
     me = { uid: u.uid, ...ms.data() };
   } catch (e) { me = { uid: u.uid, name: localStorage.getItem('dl.lastName') || '' }; }
   $('#app').innerHTML = '<p class="muted pad">讀取中…</p>';
+  webHealth();
   unsub = onSnapshot(doc(db, 'userData', u.uid), s => { U = s.exists() ? s.data() : {}; render(); },
     e => { $('#app').innerHTML = `<p class="err pad">讀不到資料：${esc(e.code || e.message)}</p>`; });
   unsubAsg = onSnapshot(query(collection(db, 'assignments'), where('to', 'array-contains', u.uid)),

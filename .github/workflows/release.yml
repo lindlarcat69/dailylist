@@ -23,6 +23,8 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - name: 自動測試（沒過就不發布）
+        run: npm test
       - name: 建立版本標籤和草稿發布
         shell: bash
         env:

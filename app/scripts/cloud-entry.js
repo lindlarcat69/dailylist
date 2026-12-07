@@ -146,6 +146,19 @@ const Cloud = {
     return qs.docs.map(d => ({ uid: d.id, ...d.data(), createdAt: null }))
       .sort((a, b) => SITES.indexOf(a.site) - SITES.indexOf(b.site) || (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.name.localeCompare(b.name, 'zh-Hant'));
   },
+  /** 回報這台的狀態（版本、最後上線、最近的錯誤），給管理者在「成員管理」看。kind：'pc' 或 'web' */
+  async reportHealth(kind, info, errs) {
+    if (!me) return;
+    const ref = doc(db, 'health', me.uid);
+    let old = []; try { const c = await getDoc(ref); old = (c.exists() && c.data()[kind] && c.data()[kind].errs) || []; } catch (e) {}
+    const now = new Date().toISOString();
+    await setDoc(ref, { name: me.name || '', at: now, [kind]: { ...info, at: now, errs: [...(errs || []), ...old].slice(0, 30) } }, { merge: true });
+  },
+  async listHealth() {
+    const qs = await getDocs(collection(db, 'health')); const m = {};
+    qs.docs.forEach(d => { m[d.id] = d.data(); }); return m;
+  },
+  async clearHealthErrs(uid, kind) { await updateDoc(doc(db, 'health', uid), { [kind + '.errs']: [] }); },
   async addMember(name, birthday, role = 'member', site = SITE) {
     if (!SITES.includes(site)) site = '其他';
     name = cleanName(name);
@@ -260,7 +273,10 @@ const Cloud = {
       const r = await addDoc(collection(db, 'stock'), { ...body, site: it.site || me.site || '林口', batches: it.batches || [], ord: it.ord || Date.now(), created: now, deleted: false });
       return r.id;
     }
-    await updateDoc(doc(db, 'stock', id), body); return id;
+    const ref = doc(db, 'stock', id);
+    await runTransaction(db, async tx => { const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
+      const h = SL.editHist(cur.data(), body, me.name || ''); tx.update(ref, h ? { ...body, hist: h } : body); });
+    return id;
   },
   async stockMove(id, zone, ord) { await updateDoc(doc(db, 'stock', id), { zone, ord }); },
   /** 改批次（加減、盤點、進貨、用完、回答還有）都走這裡，避免兩個人同時改打架 */
@@ -268,19 +284,7 @@ const Cloud = {
     const ref = doc(db, 'stock', id);
     await runTransaction(db, async tx => {
       const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      let bs = cur.data().batches || [], plans = cur.data().plans || [], plog = cur.data().plog || [];
-      const today = a.today;
-      if (op === 'plan') { plans = [...plans, { id: SL.bid(), date: a.p.date, qty: Math.max(0, +a.p.qty || 0), note: a.p.note || '', by: me.name || '' }]; tx.update(ref, { plans, updated: new Date().toISOString() }); return; }
-      if (op === 'unplan') { plans = plans.filter(p => p.id !== a.pid); tx.update(ref, { plans, updated: new Date().toISOString() }); return; }
-      if (op === 'applyPlans') { const r = SL.applyPlans(bs, plans, plog, today, me.name || ''); if (!r.done.length) return;
-        tx.update(ref, { batches: r.batches, plans: r.plans, plog: r.log, updated: new Date().toISOString() }); return; }
-      if (op === 'adjust') bs = SL.adjust(bs, a.delta, today);
-      else if (op === 'set') bs = SL.setTotal(bs, a.n, today);
-      else if (op === 'add') bs = SL.addBatch(bs, a.b);
-      else if (op === 'used') bs = bs.filter(b => b.id !== a.bid);
-      else if (op === 'ack') bs = bs.map(b => b.id === a.bid ? { ...b, ['a' + a.stage]: true } : b);
-      else if (op === 'editBatch') bs = bs.map(b => b.id === a.bid ? { ...b, ...a.patch, qty: Math.max(0, +a.patch.qty || 0) } : b).filter(b => b.qty > 0);
-      tx.update(ref, { batches: bs, updated: new Date().toISOString() });
+      const up = SL.applyOp(cur.data(), op, a, me.name || '', a.today); if (up) tx.update(ref, up);
     });
   },
   /** 到了預計扣除的日子就自動扣（交易保證只扣一次，誰先看到誰扣） */

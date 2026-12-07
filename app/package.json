@@ -1,12 +1,14 @@
 {
   "name": "dailylist-app",
   "productName": "每日工作清單",
-  "version": "4.11.1",
+  "version": "4.12.0",
   "description": "每日工作清單",
   "author": "DailyList",
   "main": "src/main.js",
   "scripts": {
-    "build:cloud": "esbuild scripts/cloud-entry.js --bundle --format=iife --target=chrome120 --minify --outfile=src/cloud.js",
+    "build:cloud": "npm run -s build:lib && esbuild scripts/cloud-entry.js --bundle --format=iife --target=chrome120 --minify --outfile=src/cloud.js",
+    "build:lib": "esbuild scripts/stocklib.js --bundle --format=iife --global-name=SL --target=chrome120 --outfile=src/stocklib.global.js && esbuild scripts/stocklib.js --bundle --format=cjs --platform=node --outfile=src/stocklib.cjs",
+    "test": "npm run -s build:lib && node --test test/*.test.js",
     "start": "npm run build:cloud && electron .",
     "dist": "npm run build:cloud && node scripts/notes.js && electron-builder --win --x64 --publish always",
     "build:web": "NODE_PATH=./node_modules esbuild ../web/src/main.js --bundle --format=iife --target=safari15,chrome100 --minify --outfile=../web/app.js"

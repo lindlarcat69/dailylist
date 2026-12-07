@@ -207,6 +207,7 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .plrow label{font-size:.75rem;color:var(--ink3);display:flex;flex-direction:column;gap:3px}
 .inrow .btn,.plrow .btn{white-space:nowrap}
 .inrow .inp,.plrow .inp{min-width:0;width:100%;box-sizing:border-box}
+.hist summary{cursor:pointer;font-size:.9rem}
 .plog{font-size:.8rem;color:var(--ink3);margin-top:8px;line-height:1.6}
 .sc.ghost{opacity:.35}
 .sc.fly{position:fixed;z-index:70;pointer-events:none;transform:rotate(3deg) scale(1.05);box-shadow:0 18px 30px rgba(60,40,0,.35)}
@@ -264,6 +265,7 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 <div class="toast" id="toast"></div>
 <div class="lbox" id="lbox"><img id="lbImg" alt=""><span>點一下關閉</span></div>
 <div class="wait" id="wait">讀取便籤中…</div>
+<script src="stocklib.global.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -596,19 +598,14 @@ const p2 = n => String(n).padStart(2, '0');
 const todayS = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
 const tomorrowS = () => { const d = new Date(); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
 const r3 = n => Math.round(n * 1000) / 1000;
-const stkTotal = it => r3((it.batches || []).reduce((s, b) => s + (+b.qty || 0), 0));
+const stkTotal = it => SL.total(it);   // 庫存算法共用 scripts/stocklib.js
 const dnum = s => { const [y, m, d] = String(s).split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
 const leftDays = exp => dnum(exp) - dnum(todayS());
 const mdD = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
 function expText(b){ const l = leftDays(b.exp); return l < 0 ? `已過期 ${-l} 天` : l === 0 ? '今天到期' : l === 1 ? '明天到期' : `${l} 天後到期`; }
-const planSort = ps => (ps || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-function planLine(it){ const ps = planSort(it.plans); if (!ps.length) return null; const sum = r3(ps.reduce((s, p) => s + (+p.qty || 0), 0)); return { first: ps[0], n: ps.length, sum, after: r3(stkTotal(it) - sum) }; }
+const planSort = SL.planSort, planLine = SL.planLine;
 const wkD = s => '日一二三四五六'[new Date(s + 'T00:00').getDay()];
-function expWarn(it){
-  const bs = (it.batches || []).filter(b => b.exp && +b.qty > 0).sort((a, b) => a.exp.localeCompare(b.exp));
-  if (!bs.length) return null; const b = bs[0], l = leftDays(b.exp);
-  return l > 7 ? null : { b, l };
-}
+function expWarn(it){ const w = SL.expWarn(it, todayS()); return w && { b: w.b, l: w.left }; }
 function stockList(zone){
   return (B.stock || []).filter(x => !x.deleted && x.site === ui.board && x.zone === zone && (!ui.q || [x.name, x.spec].join(' ').toLowerCase().includes(ui.q)))
     .sort((a, b) => (a.ord || 0) - (b.ord || 0));
@@ -718,6 +715,8 @@ function openStock(it, keep){
         <label>原因（可不填）<input class="inp" id="spN" placeholder="例如：午餐要用"></label>
         <button class="btn pri" id="spGo" style="height:40px">＋ 預計</button></div>
       ${(it.plog || []).length ? `<div class="plog">已自動扣過：${it.plog.slice(0, 5).map(l => `${mdD(l.date)} -${l.took}${esc(it.unit || '')}${l.note ? ' ' + esc(l.note) : ''}${l.took < l.qty ? `（原本要扣 ${l.qty}，不夠）` : ''}`).join('・')}</div>` : ''}</div>
+    ${(it.hist || []).length ? `<details class="sec hist"><summary><b>📜 異動紀錄</b>（最近 ${it.hist.length} 筆，誰在什麼時候改了什麼）</summary>
+      <table class="pl">${it.hist.map(h => `<tr><td style="white-space:nowrap;color:var(--ink3)">${mdhm(h.at)}</td><td style="white-space:nowrap">${esc(h.by || '')}</td><td>${esc(h.what)}${h.note ? `<span style="color:var(--ink3)">・${esc(h.note)}</span>` : ''}</td><td style="white-space:nowrap;text-align:right;font-weight:700">${h.from === h.to ? '' : `${h.from} → ${h.to}`}</td></tr>`).join('')}</table></details>` : ''}
     <div class="sec"><b>品項資料</b>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">品名<input class="inp" id="seN" value="${esc(it.name)}"></label><label class="lab" style="margin:0">規格（可不填）<input class="inp" id="seS" value="${esc(it.spec || '')}" placeholder="例如 1kg/包"></label></div>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">單位（自己打）<input class="inp" id="seU" value="${esc(it.unit || '')}" placeholder="包、箱、kg…"></label><label class="lab" style="margin:0">放在<select class="inp" id="seZ">${ZONES.map(([z, l]) => `<option value="${z}" ${it.zone === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>

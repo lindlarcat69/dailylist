@@ -6,6 +6,7 @@ let autoUpdater = null;
 try { autoUpdater = require('electron-updater').autoUpdater; } catch (e) {}
 const path = require('path');
 const fs = require('fs');
+const SL = require('./stocklib.cjs');   // 庫存算法（跟白板、手機共用）
 const crypto = require('crypto');
 
 const APP_NAME = '每日工作清單';
@@ -30,25 +31,15 @@ const TAB_W = 46, TAB_H = 190;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BG_DIR, { recursive: true });
 
+const ERRQ = [];   // 還沒回報到雲端的錯誤（給管理者在成員管理看）
 function logError(msg) {
+  if (!/安裝成功|免安裝版：不自動/.test(msg)) { ERRQ.push({ t: new Date().toISOString(), m: String(msg).slice(0, 400) }); if (ERRQ.length > 30) ERRQ.shift(); }
   try { fs.appendFileSync(ERR_FILE, `[${new Date().toLocaleString('zh-TW', { hour12: false })}] ${msg}\n`, 'utf8'); } catch (e) {}
 }
 process.on('uncaughtException', e => logError('uncaught: ' + (e && e.stack || e)));
 
 // ───────── 日期 ─────────
-const pad = n => String(n).padStart(2, '0');
-const d2s = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const s2d = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
-const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
-const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const wd = d => (d.getDay() + 6) % 7;                 // 0 = 週一
-const lastDay = d => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-const sameDay = (a, b) => a && b && d2s(a) === d2s(b);
-function lastWeekdayOfMonth(d) { let x = new Date(d.getFullYear(), d.getMonth(), lastDay(d)); while (wd(x) >= 5) x = addDays(x, -1); return x; }
-function nextWorkday(d) { let x = addDays(d, 1); while (wd(x) >= 5) x = addDays(x, 1); return x; }
-const md = d => `${d.getMonth() + 1}/${d.getDate()}`;
-const mdw = d => `${d.getMonth() + 1}/${d.getDate()}（${WEEK[wd(d)]}）`;
-const daysBetween = (a, b) => Math.round((b - a) / 86400000);
+const { pad, d2s, s2d, today, addDays, wd, lastDay, sameDay, lastWeekdayOfMonth, nextWorkday, md, mdw, daysBetween, nthLists, isDue } = require('./sched');   // 日期計算（src/sched.js，有自動測試）
 const nowHM = () => { const n = new Date(); return `${pad(n.getHours())}:${pad(n.getMinutes())}`; };
 const nowISO = () => { const n = new Date(); return `${d2s(n)}T${pad(n.getHours())}:${pad(n.getMinutes())}`; };
 
@@ -161,35 +152,6 @@ const allTasks = () => ASG.length ? D.tasks.concat(ASG) : D.tasks;
 const task = id => D.tasks.find(t => t.id === id) || ASG.find(t => t.id === id);
 
 // ───────── 到期 ─────────
-// 每月第幾個星期幾：可以複選（舊資料只有一個 nth / nthWd）
-function nthLists(t) {
-  const nths = Array.isArray(t.nths) && t.nths.length ? t.nths.map(Number) : [+t.nth || 1];
-  const wds = Array.isArray(t.nthWds) && t.nthWds.length ? t.nthWds.map(Number) : [+t.nthWd || 0];
-  return { nths, wds };
-}
-function isDue(t, d) {
-  switch (t.freq) {
-    case 'daily': return (t.days || []).includes(wd(d));
-    case 'weekly': {
-      if (!(t.days || []).includes(wd(d))) return false;
-      if (+t.interval !== 2) return true;
-      const a = s2d(t.anchor) || s2d(t.created) || d;
-      const weeks = Math.round(daysBetween(addDays(a, -wd(a)), addDays(d, -wd(d))) / 7);
-      return ((weeks % 2) + 2) % 2 === 0;
-    }
-    case 'monthly':
-      if (t.monthMode === 'nth') {
-        const { nths, wds } = nthLists(t);
-        if (!wds.includes(wd(d))) return false;
-        return nths.includes(Math.ceil(d.getDate() / 7)) || (nths.includes(-1) && d.getDate() + 7 > lastDay(d));
-      }
-      return d.getDate() === Math.min(+t.monthday || 1, lastDay(d));
-    case 'yearly': return d.getMonth() + 1 === (+t.yearMonth || 1) && d.getDate() === Math.min(+t.monthday || 1, lastDay(d));
-    case 'monthend': return sameDay(d, lastWeekdayOfMonth(d));
-    case 'once': return t.date === d2s(d);
-  }
-  return false;
-}
 const has = (kind, id, occ) => (D[kind][id] || []).includes(occ);
 function mark(kind, id, occ, on = true) {
   const l = D[kind][id] = D[kind][id] || [];
@@ -1090,11 +1052,7 @@ function stockCheck() {
   D.stkShown = D.stkShown || {};
   for (const it of BOARD.stock || []) {
     if (it.deleted || !mine.has(it.site)) continue;
-    for (const b of it.batches || []) {
-      if (!b.exp || !(+b.qty > 0)) continue;
-      const left = dnumS(b.exp) - dnumS(ds);
-      const stage = left <= 0 && !b.a2 ? 2 : left <= 7 && left > 0 && !b.a1 ? 1 : 0;
-      if (!stage) continue;
+    for (const { b, stage, left } of SL.dueBatches(it, ds)) {
       const key = `stk|${it.id}|${b.id}|${stage}`; valid.add(key);
       if (ALARMS.has(key) || D.stkShown[key] === ds) continue;   // 今天問過了（按掉沒回答的話，明天再問）
       D.stkShown[key] = ds;
@@ -1409,6 +1367,38 @@ const API = {
       fs.writeFileSync(path.join(dir, `before-cloud-${Date.now()}.json`), JSON.stringify(D, null, 1), 'utf8'); } catch (e) { logError('備份失敗：' + e); }
     return { ok: true };
   },
+  /* ── 💾 每週備份：自己的清單＋看得到的便籤、庫存、成員名單，存在這台電腦，留最近 12 份 ── */
+  'backup/status'() {
+    const dir = path.join(DATA_DIR, 'backup'); let files = [];
+    try { files = fs.readdirSync(dir).filter(f => /^週備份-.*\.json$/.test(f)).sort().reverse()
+      .map(f => { const st = fs.statSync(path.join(dir, f)); return { name: f, size: st.size, at: st.mtime.toISOString() }; }); } catch (e) {}
+    return { last: D.lastBackup || '', files };
+  },
+  'backup/save'(b) {
+    try {
+      const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true });
+      const mine = JSON.parse(JSON.stringify(D)); delete mine.secret;   // 金鑰不放進備份
+      const now = new Date(), name = `週備份-${d2s(now)}-${pad(now.getHours())}${pad(now.getMinutes())}.json`;
+      fs.writeFileSync(path.join(dir, name), JSON.stringify({ at: now.toISOString(), ver: VERSION, by: b.by || '', mine, notes: b.notes || [], stock: b.stock || [], members: b.members || [], sent: b.sent || [] }), 'utf8');
+      const all = fs.readdirSync(dir).filter(f => /^週備份-.*\.json$/.test(f)).sort();
+      for (const f of all.slice(0, Math.max(0, all.length - 12))) fs.unlinkSync(path.join(dir, f));
+      D.lastBackup = now.toISOString(); save();
+      return { ok: true, name };
+    } catch (e) { logError('備份失敗：' + e); return { ok: false, msg: String(e.message || e) }; }
+  },
+  'backup/read'(b) {
+    try { const f = path.join(DATA_DIR, 'backup', path.basename(String(b.name || ''))); return { ok: true, data: JSON.parse(fs.readFileSync(f, 'utf8')) }; }
+    catch (e) { return { ok: false, msg: String(e.message || e) }; }
+  },
+  'backup/restoreTask'(b) {
+    const t = b.task; if (!t || !t.name) return { ok: false };
+    if (D.tasks.some(x => x.id === t.id)) return { ok: false, msg: '這件事還在清單上' };
+    D.tasks.push({ ...JSON.parse(JSON.stringify(t)), id: newId(), mtime: Date.now() }); save(); markDirty(); send({ kind: 'refresh' });
+    return { ok: true };
+  },
+  'backup/folder'() { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
+  'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}` }, errs: ERRQ.slice().reverse() }; },
+  'health/ack'(b) { ERRQ.splice(0, Math.min(+b.n || 0, ERRQ.length)); return { ok: true }; },
   'cloud/touch'() { const n = Date.now(); for (const t of D.tasks) t.mtime = n; D.cloud.dirty = true; return { ok: true }; },
   'update/install'() {
     if (!autoUpdater || !updateReady) return { ok: false };
@@ -1470,9 +1460,16 @@ else {
 // 開發測試用：自動截圖
 async function runShots(dir) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  await wait(2500);
-  D.updTry = { v: '9.9.9', n: 2, at: Date.now(), from: VERSION }; updateReady = '9.9.9'; askUpdate(); await wait(1500);
-  console.log('T', [...ALARMS.values()].map(c => c.phase + ':' + c.name).join(','));
-  fs.writeFileSync(path.join(dir, 'uf.png'), (await alarmWin.webContents.capturePage()).toPNG());
+  await wait(3000);
+  const W = win.webContents, js = c => W.executeJavaScript(c);
+  win.setSize(420, 980); await wait(300);
+  await js(`(() => { const ago = m => new Date(Date.now() - m*60000).toISOString();
+    Cloud.current = () => ({ uid: 'me', name: '黃杰', role: 'admin' });
+    Cloud.listMembers = async () => [{ uid: 'me', name: '黃杰', site: '林口', role: 'admin', active: true }, { uid: 'a', name: '王小明', site: '林口', role: 'member', active: true }, { uid: 'b', name: '陳美玲', site: '崇光', role: 'member', active: true }];
+    Cloud.listHealth = async () => ({ me: { pc: { ver: S.version, at: ago(1), os: 'Windows 10', errs: [] }, web: { at: ago(200) } },
+      a: { pc: { ver: '4.10.1', at: ago(60*24*4), os: 'Windows 10', errs: [{ t: ago(60*24*4), m: '更新：spawn EPERM' }, { t: ago(60*24*4+3), m: '學習模式：spawn EPERM' }] } } });
+    closeModal&&closeModal(); openMembers(); return 1; })()`); await wait(1200);
+  await js(`document.querySelector('[data-me=a]').click(); 1`); await wait(1000);
+  fs.writeFileSync(path.join(dir, 'm1.png'), (await win.capturePage()).toPNG());
   quitting = true; app.exit(0);
 }

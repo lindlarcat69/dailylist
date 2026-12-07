@@ -4,3 +4,5 @@ dist/
 .DS_Store
 app/src/cloud.js
 app/release-notes.md
+app/src/stocklib.global.js
+app/src/stocklib.cjs
