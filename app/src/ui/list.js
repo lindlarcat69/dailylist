@@ -62,7 +62,7 @@ function taskHtml(it, sec){
       ${it.action?`<button class="go" data-a="open">打開</button>`:''}</div>
     <div class="fold"><div class="fi"><div class="more">
       ${it.note?`<div class="note">${esc(it.note)}</div>`:''}
-      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}${it.quick&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="share">📌 分享成便籤</button>':''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
+      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}${it.quick&&!it.done?'<button class="sb pri" data-a="promote">📋 轉成任務</button>':''}${it.quick&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="share">📌 分享成便籤</button>':''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
     </div></div></div></div>`;
 }
 $('#list').addEventListener('click', async e => {
@@ -96,8 +96,17 @@ $('#list').addEventListener('click', async e => {
   if (a==='openDate') pickDateThenOpen(it);
   if (a==='edit') openEditor(S.tasks.find(x=>x.id===id));
   if (a==='share') openBoard({ title: it.name });
+  if (a==='promote') toTask(id);
   if (a==='snooze') openSnooze(it);
 });
+/* 便利貼 → 正式任務：同一件事改成有日期、會重複或有提醒的任務（用一句話新增的規則或 AI 先幫忙填） */
+async function toTask(id){
+  const t = S.tasks.find(x=>x.id===id); if (!t) return;
+  openEditor(t); $('#shT').textContent = '把便利貼轉成任務';
+  ED.quick = false; ED.created = iso(new Date());
+  ED._qa = t.name; drawEditor(); await quickFill();
+  toast('照這句話先填好了，看一下日期、頻率對不對再儲存');
+}
 function findItem(id, occ){ for(const s of S.view.sections) for(const i of s.items) if(i.id===id && i.occ===occ) return i; return {id, name:''}; }
 async function openTask(id, date){
   const r = await api('/api/open', {id, date});
@@ -294,9 +303,9 @@ function drawEditor(){
 async function quickFill(){
   const e=ED, b=$('#qaGo'), text=(e._qa||'').trim();
   if (!text){ toast('先打一句話，例如：下週三前交內部稽核',true); return; }
-  b.disabled=true; b.textContent = S.aiOn ? '想一下…' : '處理中…';
+  if (b){ b.disabled=true; b.textContent = S.aiOn ? '想一下…' : '處理中…'; }
   const r = await api('/api/ai/parse',{text});
-  b.disabled=false; b.textContent='幫我填';
+  if (b){ b.disabled=false; b.textContent='幫我填'; }
   if (!r.ok){ toast(r.msg||'沒辦法處理',true); return; }
   const x=r.result;
   e.name = x.name || e.name; e.freq = x.freq || e.freq;

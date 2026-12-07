@@ -311,3 +311,4 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .tbh b{flex:1}
 .tbr .bar{height:6px;margin:0}
 .tbl{font-size:.8rem;color:#B23A1C;font-weight:600}
+.sb.pri{background:var(--accent);color:#fff}
