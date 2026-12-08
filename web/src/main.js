@@ -248,7 +248,12 @@ function renderStock() {
   document.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { SK.zone = b.dataset.z; render(); });
   document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { SK.kind = b.dataset.kind; SK.zone = ''; render(); });
   const ska = $('#skAll'); if (ska) ska.onclick = () => { localStorage.setItem('stkAll', showAll ? '0' : '1'); SK.kind = ''; render(); };
-  $('#skQ').oninput = e => { SK.q = e.target.value; const pos = e.target.selectionStart; render(); const i = $('#skQ'); i.focus(); i.setSelectionRange(pos, pos); };
+  // 搜尋：注音選字中不重畫（重畫會把選字打斷），停手一下才找
+  const sq = $('#skQ'); let comp = false;
+  const go = () => { const v = sq.value; if (v === SK.q) return; SK.q = v; const pos = sq.selectionStart; render(); const i = $('#skQ'); i.focus(); i.setSelectionRange(pos, pos); };
+  sq.addEventListener('compositionstart', () => { comp = true; });
+  sq.addEventListener('compositionend', () => { comp = false; clearTimeout(SK.t); SK.t = setTimeout(go, 60); });
+  sq.oninput = e => { if (comp || e.isComposing) return; clearTimeout(SK.t); SK.t = setTimeout(go, 200); };
   document.querySelectorAll('[data-sd]').forEach(b => b.onclick = async () => { const it = STK.find(x => x.id === b.dataset.id);
     if (+b.dataset.sd < 0 && SL.total(it) <= 0) return toast('已經是 0 了');
     if (navigator.vibrate) navigator.vibrate(12); await stockOp(it.id, 'adjust', { delta: +b.dataset.sd }); });

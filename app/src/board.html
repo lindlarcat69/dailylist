@@ -328,7 +328,12 @@ $('#mode').onclick = e => { const b = e.target.closest('[data-m]'); if (!b || b.
   document.body.classList.toggle('stock', ui.mode === 'stock'); $('#mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('#drawer').classList.remove('on'); drawTop(); fit(); redraw(); };
 function redraw(){ if (ui.mode === 'stock') { drawStock(); drawBin(); } else draw(); }
 $('#cats').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; ui.cat = b.dataset.c; drawTop(); draw(); };
-$('#q').oninput = e => { ui.q = e.target.value.trim().toLowerCase().replace(/^#/, ''); redraw(); };
+// 搜尋：打注音選字的過程中不重畫（不然每按一個鍵整個白板重畫一次，品項一多就會卡），停手 0.15 秒才找
+let qT = 0, qComp = false;
+const setQ = v => { const q = v.trim().toLowerCase().replace(/^#/, ''); if (q === ui.q) return; ui.q = q; redraw(); };
+$('#q').addEventListener('compositionstart', () => { qComp = true; });
+$('#q').addEventListener('compositionend', e => { qComp = false; clearTimeout(qT); qT = setTimeout(() => setQ(e.target.value), 60); });
+$('#q').oninput = e => { if (qComp || e.isComposing) return; clearTimeout(qT); qT = setTimeout(() => setQ(e.target.value), 150); };
 
 /* ── 白板 ── */
 function fit(){
@@ -905,7 +910,11 @@ function openEditor(n){
 $('#add').onclick = () => ui.mode === 'stock' ? openStockNew() : openEditor({ scope: ui.board });
 
 /* ── 資料 ── */
+let lastSig = '';
 function apply(x){
+  // 資料跟上次一模一樣就不重畫（清單那邊常常整包重送）
+  const sig = JSON.stringify([x.notes, x.stock, x.me, x.sites, x.fresh]);
+  if (sig === lastSig && !x.prefill) return; lastSig = sig;
   B = { notes: x.notes || [], stock: x.stock || [], me: x.me, sites: x.sites || [], fresh: x.fresh || [] };
   // 雲端位置更新後，清掉本機暫存
   for (const n of B.notes) { const p = POS[n.id]; if (p && n.x != null && Math.abs(n.x - p.x) < 1 && Math.abs(n.y - p.y) < 1) delete POS[n.id]; }
