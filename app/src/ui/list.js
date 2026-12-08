@@ -419,7 +419,8 @@ function hiItems(){
   try {   // 庫存：這週到期的、今天預計扣除的（只看自己的據點）
     const mine = new Set([Cloud.site(), ...((Cloud.current()||{}).sites||[])].filter(Boolean)), td = todayStr();
     const lim = new Date(); lim.setDate(lim.getDate()+7); const ls = `${lim.getFullYear()}-${String(lim.getMonth()+1).padStart(2,'0')}-${String(lim.getDate()).padStart(2,'0')}`;
-    for (const x of STK||[]) { if (x.deleted || !mine.has(x.site)) continue;
+    const c = Cloud.current()||{}, sup = z => ['clean','pack','misc'].includes(z), kinds = c.role==='admin' ? ['food','supply'] : c.job==='總務' ? ['supply'] : ['food'];
+    for (const x of STK||[]) { if (x.deleted || !mine.has(x.site) || !kinds.includes(sup(x.zone)?'supply':'food')) continue;
       const b = (x.batches||[]).filter(b=>b.exp && +b.qty>0 && b.exp<=ls).sort((a,b)=>a.exp.localeCompare(b.exp))[0];
       if (b) out.push({ k:'s'+x.id, i:'📦', t:`${x.site}的${x.name} ${b.exp<td?'已經過期':b.exp===td?'今天到期':b.exp.slice(5).replace('-','/')+' 到期'}` });
       for (const p of x.plans||[]) if (p.date===td) out.push({ k:'p'+p.id, i:'📦', t:`今天會自動扣 ${x.name} ${p.qty}${x.unit||''}${p.note?'（'+p.note+'）':''}` });

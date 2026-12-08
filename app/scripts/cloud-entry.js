@@ -179,7 +179,7 @@ const Cloud = {
   },
   async setMember(uid, patch) {
     const ok = {};
-    for (const k of ['active', 'role', 'site', 'sites']) if (k in patch) ok[k] = patch[k];
+    for (const k of ['active', 'role', 'site', 'sites', 'job']) if (k in patch) ok[k] = patch[k];
     await updateDoc(doc(db, 'members', uid), ok);
   },
 

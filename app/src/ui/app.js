@@ -261,6 +261,7 @@ async function drawMembers(){
     <span class="lab" style="margin:4px 0 0">目前 ${list.length} 人</span>
     ${list.map((m,i)=>`${i===0||list[i-1].site!==m.site?`<span class="lab" style="margin:6px 0 0">${esc(m.site||'其他')}</span>`:''}<div class="mrow ${m.active===false?'off':''}"><span class="mn">${esc(m.name)}</span>
       <select class="sb" data-ms="${m.uid}" style="height:30px;border:none" title="改據點">${Cloud.SITES.map(x=>`<option ${x===(m.site||'其他')?'selected':''}>${x}</option>`).join('')}</select>
+      ${m.role==='admin'?'':`<button class="sb job ${m.job==='總務'?'g':''}" data-mj="${m.uid}" title="職務：決定庫存平常看食材還是資材（點一下切換）">${m.job==='總務'?'🧽 總務':'🥬 營養師'}</button>`}
       ${m.role==='admin'?'<span class="tag">管理者</span>':`<button class="sb" data-mx="${m.uid}" title="另外也看得到哪些據點">${(m.sites||[]).length?'也看：'+esc(m.sites.join('、')):'＋據點'}</button>`}${m.active===false?'<span class="tag" style="background:#FBE3DC;color:#8A2F17">已停用</span>':''}
       ${m.uid===meId?'<span class="hint">（你）</span>':`<button class="sb" data-mt="${m.uid}" data-on="${m.active!==false?'0':'1'}">${m.active!==false?'停用':'恢復'}</button>`}</div>
       ${healthLine(m, HL[m.uid])}
@@ -275,6 +276,8 @@ async function drawMembers(){
   $('#mbBody').querySelectorAll('[data-ms]').forEach(sel=>sel.onchange=async()=>{
     try{ await Cloud.setMember(sel.dataset.ms,{site:sel.value}); toast('已改成 '+sel.value); drawMembers(); }catch(e){ toast(e.message,true); } });
   $('#mbBody').querySelectorAll('[data-mx]').forEach(b=>b.onclick=()=>{ MBX = MBX===b.dataset.mx ? '' : b.dataset.mx; drawMembers(); });
+  $('#mbBody').querySelectorAll('[data-mj]').forEach(b=>b.onclick=async()=>{ const m=list.find(x=>x.uid===b.dataset.mj), job = m.job==='總務' ? '營養師' : '總務';
+    try{ await Cloud.setMember(m.uid,{job}); m.job=job; toast(`${m.name} 改成${job}：庫存平常看${job==='總務'?'資材':'食材'}`); drawMembers(); }catch(e){ toast(e.message,true); } });
   $('#mbBody').querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>{ MBE = MBE===b.dataset.me ? '' : b.dataset.me; drawMembers(); });
   $('#mbBody').querySelectorAll('[data-mecopy]').forEach(b=>b.onclick=()=>{ const h=HL[b.dataset.mecopy]||{}, m=list.find(x=>x.uid===b.dataset.mecopy);
     const t=[`${m.name}（${h.pc?'v'+h.pc.ver+' '+(h.pc.os||''):'沒有電腦版'}）`, ...[...(h.pc&&h.pc.errs||[]),...(h.web&&h.web.errs||[])].map(e=>`[${new Date(e.t).toLocaleString('zh-TW',{hour12:false})}] ${e.m}`)].join('\n');

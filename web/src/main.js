@@ -104,7 +104,7 @@ function todayItems(U) {
 // ───── 畫面 ─────
 let me = null, U = null, unsub = null, ASG = [], unsubAsg = null, STK = null, unsubStk = null;
 let PAGE = new URLSearchParams(location.search).get('p') === 'stock' ? 'stock' : (localStorage.getItem('dl.page') || 'today');
-const SK = { site: '', zone: 'dry', q: '' };
+const SK = { site: '', zone: '', q: '', kind: '' };
 // 記一筆可以寄給別人：變成指派給他的任務
 const SEND = { to: [], names: {}, date: '', due: '', text: '' };
 let MEMBERS = null, SENT = [], unsubSent = null;
@@ -223,23 +223,31 @@ async function stockOp(id, op, a, quiet) {
 }
 function renderStock() {
   if (!SK.site || !stkSites().includes(SK.site)) SK.site = me.site || stkSites()[0];
-  const all = (STK || []).filter(x => !x.deleted && x.site === SK.site);
+  // 🥬 食材／🧽 資材：營養師平常看食材、總務看資材，按「顯示全部」可以切換
+  const mine = SL.kindsFor(me), showAll = mine.length > 1 || localStorage.getItem('stkAll') === '1';
+  if (!SK.kind || !(showAll || mine.includes(SK.kind))) SK.kind = mine[0];
+  const ZS = SK.kind === 'supply' ? SL.ZONES_SUPPLY : SL.ZONES;
+  if (!ZS.some(z => z[0] === SK.zone)) SK.zone = ZS[0][0];
+  const all = (STK || []).filter(x => !x.deleted && x.site === SK.site && SL.kindOf(x) === SK.kind);
   const q = SK.q.trim().toLowerCase(), td = d2s(today());
   const list = all.filter(x => x.zone === SK.zone && (!q || [x.name, x.spec].join(' ').toLowerCase().includes(q))).sort((a, b) => (a.ord || 0) - (b.ord || 0));
   const warnN = all.filter(x => { const w = SL.expWarn(x, td); return w && w.left <= 7; }).length;
   $('#app').innerHTML = `
-    <header><div><div class="date">${mdw(today())}</div><div class="hello">📦 ${esc(SK.site)}庫存${warnN ? `<small class="late" style="font-size:.85rem;margin-left:8px">⚠ ${warnN} 項快到期</small>` : ''}</div></div>
+    <header><div><div class="date">${mdw(today())}</div><div class="hello">${SK.kind === 'supply' ? '🧽' : '📦'} ${esc(SK.site)}${SK.kind === 'supply' ? '資材' : '食材'}${warnN ? `<small class="late" style="font-size:.85rem;margin-left:8px">⚠ ${warnN} 項快到期</small>` : ''}</div></div>
       <button class="ghost" id="bMenu" aria-label="選單">⋯</button></header>
     ${navHtml()}
     ${stkSites().length > 1 ? `<div class="chips">${stkSites().map(x => `<button data-site="${x}" class="${x === SK.site ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
-    <nav class="seg zones">${SL.ZONES.map(([z, l]) => `<button data-z="${z}" class="${SK.zone === z ? 'on' : ''} z-${z}">${l} <small>${all.filter(x => x.zone === z).length}</small></button>`).join('')}</nav>
+    ${showAll ? `<nav class="seg"><button data-kind="food" class="${SK.kind === 'food' ? 'on' : ''}">🥬 食材</button><button data-kind="supply" class="${SK.kind === 'supply' ? 'on' : ''}">🧽 資材</button></nav>` : ''}
+    <nav class="seg zones">${ZS.map(([z, l]) => `<button data-z="${z}" class="${SK.zone === z ? 'on' : ''} z-${z}">${l} <small>${all.filter(x => x.zone === z).length}</small></button>`).join('')}</nav>
     <input class="srch" id="skQ" placeholder="🔍 找品項" value="${esc(SK.q)}">
     ${STK === null ? '<p class="muted pad">讀取中…</p>' : list.length ? list.map(stkRow).join('') : `<p class="muted pad">${q ? '找不到' : '這裡還沒有品項'}</p>`}
     <button class="pri big" id="skNew">＋ 新增品項</button>
-    <p class="muted pad foot">「－」會先扣最早進貨的那批・點數字可以直接改・點品名看每一批和效期</p>`;
+    <p class="muted pad foot">「－」會先扣最早進貨的那批・點數字可以直接改・點品名看每一批和效期${mine.length > 1 ? '' : `<br><button class="ghost sm" id="skAll">${showAll ? `只看${mine[0] === 'supply' ? '資材' : '食材'}` : '顯示全部（食材和資材）'}</button>`}</p>`;
   bindNav(); $('#bMenu').onclick = menu;
   document.querySelectorAll('[data-site]').forEach(b => b.onclick = () => { SK.site = b.dataset.site; render(); });
   document.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { SK.zone = b.dataset.z; render(); });
+  document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { SK.kind = b.dataset.kind; SK.zone = ''; render(); });
+  const ska = $('#skAll'); if (ska) ska.onclick = () => { localStorage.setItem('stkAll', showAll ? '0' : '1'); SK.kind = ''; render(); };
   $('#skQ').oninput = e => { SK.q = e.target.value; const pos = e.target.selectionStart; render(); const i = $('#skQ'); i.focus(); i.setSelectionRange(pos, pos); };
   document.querySelectorAll('[data-sd]').forEach(b => b.onclick = async () => { const it = STK.find(x => x.id === b.dataset.id);
     if (+b.dataset.sd < 0 && SL.total(it) <= 0) return toast('已經是 0 了');
@@ -300,7 +308,7 @@ function stockSheet(it) {
   };
 }
 function stockNew() {
-  const m = $('#sheet'), z = SL.ZONES.find(x => x[0] === SK.zone)[1];
+  const m = $('#sheet'), z = [...SL.ZONES, ...SL.ZONES_SUPPLY].find(x => x[0] === SK.zone)[1];
   m.innerHTML = `<div class="sheet-in"><h3 style="margin:4px 0">新增到「${esc(SK.site)}・${z}」</h3>
     <label class="fl">品名<input id="snN" placeholder="例如：凍番茄"></label>
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>規格（可不填）<input id="snS" placeholder="1kg/包"></label><label>單位<input id="snU" placeholder="包、箱、kg"></label></div>

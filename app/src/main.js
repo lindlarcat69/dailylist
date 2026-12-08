@@ -1083,7 +1083,7 @@ function stockCheck() {
   const valid = new Set();
   D.stkShown = D.stkShown || {};
   for (const it of BOARD.stock || []) {
-    if (it.deleted || !mine.has(it.site)) continue;
+    if (it.deleted || !mine.has(it.site) || !SL.kindsFor(me).includes(SL.kindOf(it))) continue;   // 總務只提醒資材、營養師只提醒食材
     for (const { b, stage, left } of SL.dueBatches(it, ds)) {
       const key = `stk|${it.id}|${b.id}|${stage}`; valid.add(key);
       if (ALARMS.has(key) || D.stkShown[key] === ds) continue;   // 今天問過了（按掉沒回答的話，明天再問）

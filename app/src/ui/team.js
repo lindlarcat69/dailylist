@@ -22,7 +22,7 @@ function startNotesWatch(){
 }
 function pushBoard(){
   const m = window.Cloud && Cloud.current(); if (!m) return;
-  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
+  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', job:m.job||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
 }
 // 庫存表：聽雲端，交給主程式（提醒到期）和白板
 let STK = [];

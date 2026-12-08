@@ -332,3 +332,5 @@ body.hasimg .sec-h,body.hasimg #panel>header,body.hasimg .bar~.hint,body.hasimg 
 .empty.big{text-align:center;padding:40px 10px;line-height:1.8}
 #toast.undo{pointer-events:auto;display:flex;align-items:center;gap:12px}
 #toast button{background:none;border:0;color:#FFD66B;font:inherit;font-weight:700;cursor:pointer;padding:2px 4px}
+.sb.job{background:#FFF6DA}
+.sb.job.g{background:#DDF2EE}

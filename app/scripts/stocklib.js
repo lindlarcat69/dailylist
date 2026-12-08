@@ -1,6 +1,11 @@
 // 庫存表共用的計算（電腦版和手機版都用這份）
 // 一個品項 = 好幾批（batches），每批：{ id, in: 進貨日, qty: 數量, exp: 效期（可空白）, a1/a2: 已回答「還有」}
-export const ZONES = [['dry', '乾貨'], ['frozen', '冷凍'], ['chill', '冷藏']];
+export const ZONES = [['dry', '乾貨'], ['frozen', '冷凍'], ['chill', '冷藏']];             // 🥬 食材
+export const ZONES_SUPPLY = [['clean', '清潔用品'], ['pack', '包材耗材'], ['misc', '文具雜項']];   // 🧽 資材
+/** 這個品項是食材還是資材（看它放在哪一欄） */
+export const kindOf = it => ZONES_SUPPLY.some(z => z[0] === (it && it.zone)) ? 'supply' : 'food';
+/** 這個人平常看哪一種：總務看資材，其他人看食材，管理者兩種都看 */
+export const kindsFor = m => !m ? ['food', 'supply'] : m.role === 'admin' ? ['food', 'supply'] : m.job === '總務' ? ['supply'] : ['food'];
 const r3 = n => Math.round(n * 1000) / 1000;
 export const bid = () => Math.random().toString(36).slice(2, 9);
 export const total = it => r3((it.batches || []).reduce((s, b) => s + (+b.qty || 0), 0));
