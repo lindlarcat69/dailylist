@@ -19,6 +19,8 @@ if (IS_WIN) app.setAppUserModelId(APP_ID);
 
 const DATA_DIR = app.getPath('userData');
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
+// 輸入法相容模式（設定 › 其他）：有些電腦的注音每點一格就跳回英文，改用舊的方式跟輸入法溝通試試看。要重開清單才會生效
+try { if (JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'ime-compat.json'), 'utf8')).on) app.commandLine.appendSwitch('disable-features', 'TSFImeSupport'); } catch (e) {}
 const LOG_FILE = path.join(DATA_DIR, '完成紀錄.csv');
 const ERR_FILE = path.join(DATA_DIR, 'error.log');
 const BG_DIR = path.join(DATA_DIR, '背景圖片');
@@ -1426,6 +1428,8 @@ const API = {
     return { ok: true };
   },
   /* ── 💾 每週備份：自己的清單＋看得到的便籤、庫存、成員名單，存在這台電腦，留最近 12 份 ── */
+  'ime/get'() { try { return { on: !!JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'ime-compat.json'), 'utf8')).on }; } catch (e) { return { on: false }; } },
+  'ime/set'(b) { fs.writeFileSync(path.join(DATA_DIR, 'ime-compat.json'), JSON.stringify({ on: !!b.on })); setTimeout(() => { quitting = true; app.relaunch(); app.exit(0); }, 600); return { ok: true }; },
   'backup/status'() {
     const dir = path.join(DATA_DIR, 'backup'); let files = [];
     try { files = fs.readdirSync(dir).filter(f => /^週備份-.*\.json$/.test(f)).sort().reverse()

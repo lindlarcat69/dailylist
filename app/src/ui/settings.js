@@ -4,6 +4,7 @@
 function sw(id, on){ return `<label class="sw"><input type="checkbox" id="${id}" ${on?'checked':''}><i></i></label>`; }
 /* ── 💾 備份：每週自動存一份在這台電腦（自己的清單＋看得到的便籤、庫存、成員），留 12 份 ── */
 let STKOK = false;
+window.IMEC = false; api('/api/ime/get').then(r=>{ window.IMEC = !!r.on; }).catch(()=>{});
 async function backupNow(){
   const c = Cloud.current && Cloud.current();
   let members = []; if (c && c.role==='admin') try { members = await Cloud.listMembers(); } catch(e){}
@@ -99,6 +100,7 @@ function openSettings(){
     ${G('backup','💾 備份','每週自動備份、找回刪掉的東西',`<div id="bkBox"><div class="hint">讀取中…</div></div>`)}
     ${G('other','⚙ 其他','開機、更新、說明',`
       <div class="set"><div>開機自動打開</div>${sw('stAuto', s.autostart)}</div>
+      <div class="set"><div>輸入法相容模式<small>注音每點一格就跳回英文的話，打開試試看（清單會自己重開一次）</small></div>${sw('stIme', window.IMEC)}</div>
       <button class="mini" id="stChk">檢查更新</button>
       <button class="mini" id="stLog">更新紀錄（每一版改了什麼）</button>
       <button class="mini" id="stTour">再看一次新手導覽</button>
@@ -108,6 +110,7 @@ function openSettings(){
   if (SETG.has('backup')) drawBackup();
   const put = async (k,v)=>{ S.settings[k]=v; applyLook(); await api('/api/settings',{[k]:v}); };
   const sn=$('#stName'); if (sn) sn.onchange=async ev=>{ const v=ev.target.value.trim(); if (c.uid) await put('nick', v===s.name?'':v); else { await put('name', v); await put('nick', ''); } render(); toast(v?`好，之後叫你「${v}」`:'改回用登入的名字'); };
+  { const si=$('#stIme'); if (si) si.onclick=async()=>{ const on=!window.IMEC; toast(on?'打開輸入法相容模式，清單會重開一次…':'關掉輸入法相容模式，清單會重開一次…'); await api('/api/ime/set',{on}); }; }
   const sm=$('#stMembers'); if (sm) sm.onclick=()=>openMembers();
   const so=$('#stLogout'); if (so) so.onclick=doLogout;
   const sl=$('#stLogin'); if (sl) sl.onclick=()=>{ closeSheet(); readyDone=true; openLogin(); };
