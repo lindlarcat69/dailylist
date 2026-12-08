@@ -60,3 +60,20 @@ test('改品項資料會記下改了什麼', () => {
   assert.match(h[0].note, /單位：顆 → kg/);
   assert.equal(SL.editHist({ name: 'a' }, { name: 'a' }, 'x'), null);
 });
+
+test('盤點：改數量、換單位，都記在異動紀錄', () => {
+  const up = SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 3, unit: '盒' }, '黃杰', '2026-12-09');
+  assert.equal(up.unit, '盒'); assert.equal(SL.total({ batches: up.batches }), 3);
+  assert.match(up.hist[0].note, /單位：箱 → 盒/); assert.equal(up.hist[0].from, 5); assert.equal(up.hist[0].to, 3);
+  assert.equal(SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 5, unit: '箱' }, 'x', '2026-12-09'), null);
+  const onlyUnit = SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 5, unit: 'kg' }, 'x', '2026-12-09');
+  assert.equal(onlyUnit.batches, undefined); assert.equal(onlyUnit.unit, 'kg');
+});
+test('重複品項：同據點、同名、同規格才算（不分全半形、大小寫、空白）', () => {
+  const list = [{ id: 'a', site: '林口', name: '凍番茄', spec: '1kg/包' }, { id: 'b', site: '林口', name: '雞蛋', spec: '' }, { id: 'c', site: '青山', name: '雞蛋', spec: '' }];
+  assert.equal(SL.findDup(list, { site: '林口', name: '凍番茄 ', spec: '１KG/包' }).id, 'a');
+  assert.equal(SL.findDup(list, { site: '林口', name: '凍番茄', spec: '2kg/包' }), null);
+  assert.equal(SL.findDup(list, { site: '林口', name: '雞蛋', spec: '' }).id, 'b');
+  assert.equal(SL.findDup(list, { site: '崇光', name: '雞蛋', spec: '' }), null);
+  assert.equal(SL.findDup(list, { site: '林口', name: '雞蛋', spec: '' }, 'b'), null);
+});

@@ -240,6 +240,7 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .kseg button{border:0;background:transparent;border-radius:8px;padding:4px 12px;font:inherit;font-size:.85rem;cursor:pointer;color:var(--ink2,#5a4d33)}
 .kseg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:700;color:var(--ink,#2b2418)}
 .kall{margin-left:auto;flex:none;border:1px solid rgba(60,45,0,.15);background:rgba(255,255,255,.7);border-radius:8px;padding:3px 10px;font:inherit;font-size:.78rem;cursor:pointer;color:var(--ink3,#7a6e55)}
+.dupw{background:#FFF1DC;border:1px solid #E8B36A;color:#7A4300;border-radius:12px;padding:10px 12px;font-size:.88rem;line-height:1.6;margin-top:4px}
 </style>
 </head>
 <body>
@@ -745,7 +746,8 @@ function openStock(it, keep){
     <div class="sec"><b>品項資料</b>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">品名<input class="inp" id="seN" value="${esc(it.name)}"></label><label class="lab" style="margin:0">規格（可不填）<input class="inp" id="seS" value="${esc(it.spec || '')}" placeholder="例如 1kg/包"></label></div>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">單位（自己打）<input class="inp" id="seU" value="${esc(it.unit || '')}" placeholder="包、箱、kg…"></label><label class="lab" style="margin:0">放在<select class="inp" id="seZ">${ZONES.map(([z, l]) => `<option value="${z}" ${it.zone === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form stkp');
+      <div id="seDup"></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form stkp');
   if (keepVals) { $('#siQ').value = keepVals.q; $('#siI').value = keepVals.i; $('#siE').value = keepVals.e; $('#spD').value = keepVals.pd; $('#spQ').value = keepVals.pq; $('#spN').value = keepVals.pn; }
   $('#spGo').onclick = async () => {
     const q = +$('#spQ').value, d = $('#spD').value, n = $('#spN').value.trim();
@@ -771,6 +773,7 @@ function openStock(it, keep){
   });
   $('#seGo').onclick = async () => {
     const n = $('#seN').value.trim(); if (!n) return toast('品名要寫', true);
+    if (dupWarn('#seDup', { site: it.site, name: n, spec: $('#seS').value }, it.id)) return;
     try { await rpc('stockSave', { name: n, spec: $('#seS').value.trim(), unit: $('#seU').value.trim(), zone: $('#seZ').value }, it.id); toast('已儲存'); } catch (err) { toast('沒存到：' + err.message, true); }
   };
   $('#seDel').onclick = async () => {
@@ -779,20 +782,38 @@ function openStock(it, keep){
     if (card) await crumple(card, it); else { try { await rpc('stockTrash', it.id, true); } catch (err) { toast(err.message, true); } }
   };
 }
+/* 重複品項：同據點、同品名、同規格 → 擋下來，提醒去那個品項進貨，或改一下規格 */
+const zoneLabel = z => ([...ZK.food, ...ZK.supply].find(x => x[0] === z) || [z, z])[1];
+function dupWarn(sel, x, exceptId){
+  const d = SL.findDup(B.stock, x, exceptId), box = $(sel); if (!box) return false;
+  if (!d) { box.innerHTML = ''; return false; }
+  box.innerHTML = `<div class="dupw">⚠ ${esc(d.site)}已經有「<b>${esc(d.name)}</b>${d.spec ? `（${esc(d.spec)}）` : '（沒填規格）'}」了${d.deleted ? '，在垃圾桶裡' : `，放在${zoneLabel(d.zone)}，現在 ${stkTotal(d)} ${esc(d.unit || '')}`}。<br>
+    同一個東西請不要建兩個，不然庫存會對不起來。${d.deleted ? '' : '如果是要進貨，請到那個品項按「＋ 進貨」。'}如果其實是不同規格，請把規格寫清楚。
+    <div class="row" style="justify-content:flex-start;margin-top:8px">${d.deleted ? `<button class="btn" id="dupGo">從垃圾桶救回來</button>` : `<button class="btn" id="dupGo">打開「${esc(d.name)}」</button>`}</div></div>`;
+  $('#dupGo').onclick = async () => {
+    if (d.deleted) { try { await rpc('stockTrash', d.id, false); d.deleted = false; toast('救回來了'); } catch (err) { return toast('沒救回來：' + err.message, true); } }
+    closePop(); if (zoneLabel(d.zone) && SL.kindOf(d) !== ui.kind && canSwitch()) { setKind(SL.kindOf(d)); drawTop(); redraw(); }
+    setTimeout(() => openStock(d), 250);
+  };
+  return true;
+}
 function openStockNew(zone0){
   zone0 = zone0 || ui.zone || ZONES[0][0];
   pop(`<button class="x">✕</button><h2 style="font-size:1.2rem">新增品項到「📦 ${esc(ui.board)}・${zoneName(zone0)}」</h2>
     <div class="cols2"><label class="lab">品名<input class="inp" id="snN" placeholder="例如：凍番茄"></label><label class="lab">規格（可不填）<input class="inp" id="snS" placeholder="例如：1kg/包"></label></div>
     <div class="cols2"><label class="lab">現在數量<input class="inp" id="snQ" type="number" step="any" min="0" placeholder="例如 3"></label><label class="lab">單位（自己打）<input class="inp" id="snU" placeholder="包、箱、kg…"></label></div>
     <div class="cols2"><label class="lab">放在<select class="inp" id="snZ">${ZONES.map(([z, l]) => `<option value="${z}" ${zone0 === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="lab">效期（可不填）<input class="inp" id="snE" type="date"></label></div>
+    <div id="snDup"></div>
     <div class="row" style="justify-content:flex-end"><button class="btn" id="snX">取消</button><button class="btn pri" id="snGo">新增</button></div>`, 'form');
   setTimeout(() => $('#snN').focus(), 100);
   $('#snX').onclick = closePop;
+  ['snN', 'snS'].forEach(id => $('#' + id).addEventListener('input', () => { $('#snDup').innerHTML = ''; }));
   // 打完按 Enter 跳到下一格，最後一格按 Enter 就新增
   const order = ['snN', 'snS', 'snQ', 'snU', 'snZ', 'snE'];
   order.forEach((id, i) => $('#' + id).addEventListener('keydown', ev => { if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); i < order.length - 1 ? $('#' + order[i + 1]).focus() : $('#snGo').click(); }));
   $('#snGo').onclick = async () => {
     const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
+    if (dupWarn('#snDup', { site: ui.board, name: n, spec: $('#snS').value }, null)) return;
     const q = +$('#snQ').value || 0, exp = $('#snE').value || '', zone = $('#snZ').value;
     const ords = (B.stock || []).filter(x => x.site === ui.board && x.zone === zone).map(x => x.ord || 0);
     const batches = q > 0 ? [{ id: Math.random().toString(36).slice(2, 9), in: todayS(), qty: q, exp }] : [];

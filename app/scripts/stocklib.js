@@ -75,7 +75,7 @@ export function planLine(it) {
 }
 
 /* ── 所有改庫存的動作都走這一份（電腦、白板、手機共用），順便記下異動紀錄 ── */
-const OP_NAME = { adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除' };
+const OP_NAME = { recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除' };
 export const HIST_MAX = 40;
 export function pushHist(hist, e) { return [e, ...(hist || [])].slice(0, HIST_MAX); }
 /**
@@ -91,6 +91,12 @@ export function applyOp(cur, op, a, who, today) {
   else if (op === 'unplan') { const p = plans.find(x => x.id === a.pid); if (!p) return null; out.plans = plans.filter(x => x.id !== a.pid); note = `${p.date.slice(5).replace('-', '/')} -${p.qty}`; }
   else if (op === 'applyPlans') { const r = applyPlans(bs, plans, cur.plog || [], today, who); if (!r.done.length) return null;
     Object.assign(out, { batches: r.batches, plans: r.plans, plog: r.log }); note = r.done.map(d => `-${d.took}${d.note ? ' ' + d.note : ''}`).join('、'); }
+  else if (op === 'recount') {   // 盤點：直接改成現在實際的數量，順便可以換單位（例如原本用箱，剩一點改用盒）
+    if (a.n != null && r3(+a.n) !== before) out.batches = setTotal(bs, a.n, today);
+    const u = a.unit == null ? null : String(a.unit).trim();
+    if (u != null && u !== (cur.unit || '')) { out.unit = u; note = `單位：${cur.unit || '（空）'} → ${u || '（空）'}`; }
+    if (!out.batches && out.unit == null) return null;
+  }
   else if (op === 'adjust') out.batches = adjust(bs, a.delta, today);
   else if (op === 'set') out.batches = setTotal(bs, a.n, today);
   else if (op === 'add') { out.batches = addBatch(bs, a.b); note = a.b.exp ? `效期 ${a.b.exp}` : ''; }
@@ -109,4 +115,14 @@ export function editHist(cur, body, who) {
   if (!ch.length) return null;
   const t = total(cur);
   return pushHist(cur.hist, { at: new Date().toISOString(), by: who || '', op: 'edit', what: '改品項資料', from: t, to: t, note: ch.join('、') });
+}
+
+/* ── 重複品項：同一個據點、同樣品名、同樣規格（不分大小寫、全半形、空白）就算重複 ── */
+export const normKey = v => String(v || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+/** 找跟這個品項重複的（排除自己）；先找還在用的，沒有才找垃圾桶裡的 */
+export function findDup(list, x, exceptId) {
+  const n = normKey(x.name), sp = normKey(x.spec);
+  if (!n) return null;
+  const same = (list || []).filter(it => it.id !== exceptId && it.site === x.site && normKey(it.name) === n && normKey(it.spec) === sp);
+  return same.find(it => !it.deleted) || same[0] || null;
 }

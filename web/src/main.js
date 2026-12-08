@@ -282,7 +282,10 @@ function stockSheet(it) {
       return `<div class="row" style="background:#fff;margin:0"><div class="tx"><span class="nm">${mdS(b.in)} 進貨 ${b.qty}${esc(it.unit || '')}</span>
         <small class="${l != null && l <= 0 ? 'late' : l != null && l <= 7 ? 'amb' : ''}">${b.exp ? `效期 ${mdS(b.exp)}・${l < 0 ? `已過期 ${-l} 天` : l === 0 ? '今天到期' : `還有 ${l} 天`}` : '沒填效期'}</small></div>
         <button class="ghost sm" data-used="${b.id}">用完了</button></div>`; }).join('') : '<p class="muted">目前沒有庫存</p>'}
-    <div class="muted" style="font-size:.85rem;margin-top:8px">＋ 進貨</div>
+    <div class="muted" style="font-size:.85rem;margin-top:8px">🔢 盤點（直接改成現在實際有多少，可以順便換單位）</div>
+    <div class="form3" style="grid-template-columns:1fr 1fr"><label>現在有<input id="rcQ" type="number" inputmode="decimal" value="${SL.total(it)}"></label><label>單位<input id="rcU" value="${esc(it.unit || '')}" placeholder="箱、盒、kg、顆"></label></div>
+    <button class="pri big" id="rcGo">更新</button>
+    <div class="muted" style="font-size:.85rem;margin-top:12px">＋ 進貨</div>
     <div class="form3"><label>數量<input id="siQ" type="number" inputmode="decimal" placeholder="3"></label><label>進貨日<input id="siI" type="date" value="${td}"></label><label>效期（可不填）<input id="siE" type="date"></label></div>
     <button class="pri big" id="siGo">進貨</button>
     <div class="muted" style="font-size:.85rem;margin-top:12px">⏳ 預計扣除（到那天自動從最早那批扣）</div>
@@ -306,6 +309,15 @@ function stockSheet(it) {
     if (d < td) return toast('不能選過去的日子', true);
     if (await stockOp(it.id, 'plan', { p: { date: d, qty: q, note: $('#spN').value.trim() } })) { toast(`${mdS(d)} 會自動扣 ${q}${it.unit || ''}`); m.classList.remove('on'); if (d === td) stockOp(it.id, 'applyPlans', {}, true); }
   };
+  $('#rcGo').onclick = async () => {
+    const raw = $('#rcQ').value.trim(), n = +raw, u = $('#rcU').value.trim();
+    if (raw === '' || !(n >= 0)) return toast('請填現在有多少', true);
+    if (n === SL.total(it) && u === (it.unit || '')) return toast('數量和單位都沒變');
+    if (u !== (it.unit || '') && n === SL.total(it) && !confirmUnit()) return;
+    if (await stockOp(it.id, 'recount', { n, unit: u })) { toast(`改好了：${n}${u}`); m.classList.remove('on'); }
+  };
+  // 只換單位、數量沒動時提醒一下（例如 2 箱 → 改成盒，數量通常也要跟著改）
+  function confirmUnit() { const b = $('#rcGo'); if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = '數量沒改，確定只換單位？再按一次'; return false; }
   $('#siGo').onclick = async () => {
     const q = +$('#siQ').value; if (!(q > 0)) return toast('請填數量', true);
     const inD = $('#siI').value || td, exp = $('#siE').value || '';
@@ -318,11 +330,19 @@ function stockNew() {
     <label class="fl">品名<input id="snN" placeholder="例如：凍番茄"></label>
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>規格（可不填）<input id="snS" placeholder="1kg/包"></label><label>單位<input id="snU" placeholder="包、箱、kg"></label></div>
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>現在數量<input id="snQ" type="number" inputmode="decimal" placeholder="3"></label><label>效期（可不填）<input id="snE" type="date"></label></div>
+    <div id="snDup"></div>
     <button class="pri big" id="snGo">新增</button><button class="item muted" id="snX">取消</button></div>`;
   m.classList.add('on'); m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
   $('#snX').onclick = () => m.classList.remove('on');
   $('#snGo').onclick = async () => {
     const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
+    const d = SL.findDup(STK, { site: SK.site, name: n, spec: $('#snS').value }, null);
+    if (d) {
+      $('#snDup').innerHTML = `<div class="dupw">⚠ ${esc(d.site)}已經有「<b>${esc(d.name)}</b>${d.spec ? `（${esc(d.spec)}）` : '（沒填規格）'}」了${d.deleted ? '，在電腦版的垃圾桶裡' : `，現在 ${SL.total(d)} ${esc(d.unit || '')}`}。同一個東西請不要建兩個，不然庫存會對不起來。${d.deleted ? '' : '要進貨請打開那個品項。'}如果是不同規格，請把規格寫清楚。
+        ${d.deleted ? '' : `<button class="ghost sm" id="dupGo" style="margin-top:6px">打開「${esc(d.name)}」</button>`}</div>`;
+      const g = $('#dupGo'); if (g) g.onclick = () => { if (SL.kindOf(d) !== SK.kind) SK.kind = SL.kindOf(d); SK.zone = d.zone; render(); stockSheet(d); };
+      return;
+    }
     const q = +$('#snQ').value || 0, exp = $('#snE').value || '', now = new Date().toISOString();
     const ords = (STK || []).filter(x => x.site === SK.site && x.zone === SK.zone).map(x => x.ord || 0);
     try {
