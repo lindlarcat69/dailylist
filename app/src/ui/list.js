@@ -23,14 +23,15 @@ function render(){
   $('#barI').style.width = tn ? (dn/tn*100)+'%' : '0';
   $('#tabN').textContent = Math.max(tn-dn,0);
   const lateN = (S.sent||[]).filter(a=>a.people.some(p=>p.state==='late')).length;
-  $('#bAsg').style.display = (S.cloud && S.cloud.uid && window.Cloud) ? '' : 'none';
   $('#bNote').style.display = (S.cloud && S.cloud.uid && window.Cloud) ? '' : 'none';
   noteDot();
   $('#asgN').style.display = lateN ? '' : 'none'; $('#asgN').textContent = lateN;
-  let h='';
+  let h = hiCard();
+  const anyItems = v.sections.some(sc=>sc.items.length);
+  if (!anyItems) h += `<div class="empty big">${v.weekend?'今天放假，沒有要做的事 🌿':'今天沒有要做的事<br>按右上角 ＋ 新增'}</div>`;
   for (const sec of v.sections){
     const items = sec.items, done = items.filter(i=>i.done).length;
-    if ((sec.key==='quick' || sec.key==='later') && !items.length) continue;
+    if (!items.length) continue;   // 空的區塊不顯示，有新的事就會出現
     const open = ui.openSec.has(sec.key);
     let body='';
     if (!items.length) body = `<div class="empty">${sec.key==='daily' ? (v.weekend?'今天放假，沒有每日工作':'還沒有每日工作，按右上角 ＋ 新增') : sec.key==='deadline' ? '沒有期限中的事' : '這週沒有其他的'}</div>`;
@@ -69,6 +70,7 @@ $('#list').addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if(!b) return;
   const a=b.dataset.a;
   if (a==='all') return openAll();
+  if (a==='hix'){ localStorage.setItem('hiX', todayStr()); const h=document.querySelector('.hi'); if (h){ h.classList.add('bye'); setTimeout(render, 260); } return; }
   if (a==='sec'){
     const sec=b.closest('.sec'), k=sec.dataset.sec;
     sec.classList.toggle('open'); sec.classList.contains('open')?ui.openSec.add(k):ui.openSec.delete(k);
@@ -89,7 +91,7 @@ $('#list').addEventListener('click', async e => {
     const on = !t.classList.contains('done');
     t.classList.toggle('done', on);
     await api('/api/done',{id, occ, done:on}); healthSoon();
-    if (on) toast('完成：'+it.name);
+    toast((on?'完成：':'改回沒做：')+it.name, false, async()=>{ await api('/api/done',{id, occ, done:!on}); load(); });
     setTimeout(load, 380);
   }
   if (a==='open'){ if (it.askDate) return pickDateThenOpen(it); openTask(id); }
@@ -147,7 +149,8 @@ function openEditor(t){
   const del=$('#edDel');
   if (del) del.onclick = async ()=>{
     if (del.dataset.sure!=='1'){ del.dataset.sure='1'; del.textContent='確定刪除？'; return; }
-    await api('/api/task/delete',{id:ED.id}); closeSheet(); toast('已刪除'); load();
+    const snap = await api('/api/task/delete',{id:ED.id}); if (snap && snap.ok===false) return toast(snap.msg||'刪不掉', true); closeSheet(); load();
+    toast('已刪除', false, snap && snap.snap ? async()=>{ await api('/api/task/restore', snap.snap); load(); toast('復原了'); } : null);
   };
   setTimeout(()=>{ const n=$('#edName'); n && !ED.name && n.focus(); }, 350);
 }
@@ -406,3 +409,57 @@ function openSnooze(it){
   const x=$('#snX'); if(x) x.onclick=()=>set('');
 }
 
+
+/* ── ☀ 早安卡片：每天第一次打開時，只講「每天例行以外」的事；按 × 今天就不再出現 ── */
+function hiItems(){
+  const v = S.view, out = [], sec = k => (v.sections.find(x=>x.key===k)||{items:[]}).items;
+  for (const it of [...sec('daily'), ...sec('week'), ...sec('deadline'), ...sec('quick')]) if (it.asg && !it.self && !it.done && !out.some(o=>o.k===it.id)) out.push({ k:it.id, i:'👤', t:`${it.from} 指派的「${it.name}」` });
+  for (const it of sec('week')) if (it.isToday && !it.done && !it.asg) out.push({ k:it.id, i:'📅', t:`今天是「${it.name}」的日子（${it.freq}）` });
+  for (const it of sec('deadline')) if (!it.done && !it.asg && it.dueLabel && it.left <= 7) out.push({ k:it.id, i:it.left<0?'⚠':'⏳', t:`「${it.name}」${it.left<0?`已經過了 ${-it.left} 天`:it.left===0?'今天要完成':`${it.dateLabel} 前（還有 ${it.left} 天）`}` });
+  const old = sec('quick').filter(it=>!it.done && it.age>=2).length; if (old) out.push({ k:'q', i:'📝', t:`臨時便利貼有 ${old} 張放超過兩天了` });
+  try {   // 庫存：這週到期的、今天預計扣除的（只看自己的據點）
+    const mine = new Set([Cloud.site(), ...((Cloud.current()||{}).sites||[])].filter(Boolean)), td = todayStr();
+    const lim = new Date(); lim.setDate(lim.getDate()+7); const ls = `${lim.getFullYear()}-${String(lim.getMonth()+1).padStart(2,'0')}-${String(lim.getDate()).padStart(2,'0')}`;
+    for (const x of STK||[]) { if (x.deleted || !mine.has(x.site)) continue;
+      const b = (x.batches||[]).filter(b=>b.exp && +b.qty>0 && b.exp<=ls).sort((a,b)=>a.exp.localeCompare(b.exp))[0];
+      if (b) out.push({ k:'s'+x.id, i:'📦', t:`${x.site}的${x.name} ${b.exp<td?'已經過期':b.exp===td?'今天到期':b.exp.slice(5).replace('-','/')+' 到期'}` });
+      for (const p of x.plans||[]) if (p.date===td) out.push({ k:'p'+p.id, i:'📦', t:`今天會自動扣 ${x.name} ${p.qty}${x.unit||''}${p.note?'（'+p.note+'）':''}` });
+    }
+  } catch(e){}
+  return out;
+}
+function hiCard(){
+  const td = todayStr(); if (localStorage.getItem('hiX') === td) return '';
+  const s = S.settings, who = (s.nick||'').trim() || s.name || '';
+  const its = hiItems();
+  return `<div class="hi"><button class="hix" data-a="hix" title="今天不再出現">×</button>
+    <b>☀ ${esc(greet())}${who?'，'+esc(who):''}！</b>
+    ${its.length ? `<div>今天除了例行的，還有：</div><ul>${its.slice(0,6).map(x=>`<li><span>${x.i}</span>${esc(x.t)}</li>`).join('')}</ul>${its.length>6?`<div class="hint">還有 ${its.length-6} 件，往下看清單</div>`:''}`
+      : `<div>今天只有例行的事，照平常做就好 👍</div>`}</div>`;
+}
+/* ── ⋯ 更多功能選單 ── */
+function openMenu(){
+  const m = $('#menu'); if (m.classList.contains('on')) return closeMenu();
+  const c = (window.Cloud && Cloud.current()) || {}, on = !!c.uid, lateN = (S.sent||[]).filter(a=>a.people.some(p=>p.state==='late')).length;
+  const it = (id, i, t, sub, show=true) => show ? `<button data-m="${id}"><span>${i}</span><b>${t}${sub?`<small>${sub}</small>`:''}</b></button>` : '';
+  m.innerHTML = `
+    ${it('board','📌','據點便籤白板','',on)}${it('stock','📦','庫存表','',on)}
+    ${it('asg','👤','我指派的，誰做了沒', lateN?`<em>${lateN} 件過了時間還沒做</em>`:'',on)}
+    ${it('all','📋','全部任務','所有設過的事、下一次是哪天')}
+    <hr>
+    ${it('leave','🏖','請假交接','把那幾天的事寄給代理人',on)}
+    ${it('team','📊','團隊進度','每個人今天做了幾件',c.role==='admin')}
+    ${it('backup','💾','找回刪掉的東西','從每週備份找回來')}
+    <hr>
+    ${it('phone','📱','手機版','掃 QR Code 在手機上用')}
+    ${it('intro','👥','團隊功能介紹','',on)}
+    ${!on?'<div class="hint" style="padding:6px 10px">登入之後還有白板、庫存、指派、請假交接</div>':''}`;
+  m.classList.add('on');
+  m.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{ closeMenu(); const k=b.dataset.m;
+    if (k==='board') openBoard(); if (k==='stock') openBoard({mode:'stock'}); if (k==='asg') openAssign(); if (k==='all') openAll();
+    if (k==='leave') openLeave(); if (k==='team') openTeamBoard(); if (k==='phone') openPhone(); if (k==='intro') openTeamIntro();
+    if (k==='backup'){ SETG.add('backup'); openSettings(); setTimeout(()=>{ const d=document.querySelector('details[data-g=backup]'); if (d) d.scrollIntoView({behavior:'smooth'}); }, 400); } });
+  setTimeout(()=>document.addEventListener('pointerdown', menuAway, true), 0);
+}
+function menuAway(e){ if (!e.target.closest('#menu') && !e.target.closest('#bMore')) closeMenu(); }
+function closeMenu(){ $('#menu').classList.remove('on'); document.removeEventListener('pointerdown', menuAway, true); }

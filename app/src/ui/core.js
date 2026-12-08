@@ -15,7 +15,11 @@ async function api(path, body){
   catch(e){ toast('程式出錯了：'+e.message, true); return {ok:false}; }
 }
 let toastT;
-function toast(t, bad){ const el=$('#toast'); el.textContent=t; el.className='on'+(bad?' bad':''); clearTimeout(toastT); toastT=setTimeout(()=>el.className=bad?'bad':'', bad?4200:2400); }
+function toast(t, bad, undo){
+  const el=$('#toast'); el.textContent=t; el.className='on'+(bad?' bad':'')+(undo?' undo':'');
+  if (undo){ const b=document.createElement('button'); b.textContent='復原'; b.onclick=async()=>{ el.className=''; clearTimeout(toastT); try{ await undo(); }catch(e){ toast('沒復原成功：'+e.message, true); } }; el.appendChild(b); }
+  clearTimeout(toastT); toastT=setTimeout(()=>el.className=bad?'bad':'', undo?6000:bad?4200:2400);
+}
 
 /* ── 日期 ── */
 const pad = n => String(n).padStart(2,'0');

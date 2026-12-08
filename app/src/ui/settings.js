@@ -69,7 +69,7 @@ function openSettings(){
   sheet('設定', `
     <div class="qa" style="gap:6px">${c.uid
       ? `<div class="set"><div>👤 ${esc(c.name)}${c.role==='admin'?'（管理者）':''}<small>${esc(window.Cloud?Cloud.site():'')}・${esc(syncLabel()||'☁')}・資料存在雲端，換電腦登入也看得到</small></div></div>
-         <div class="line">${c.role==='admin'?'<button class="mini pri" id="stTeamB" style="flex:1">📊 團隊進度</button><button class="mini pri" id="stMembers" style="flex:1">管理成員</button>':''}<button class="mini" id="stLogout" style="flex:1">登出</button></div>`
+         <div class="line">${c.role==='admin'?'<button class="mini pri" id="stMembers" style="flex:1">管理成員</button>':''}<button class="mini" id="stLogout" style="flex:1">登出</button></div>`
       : `<div class="set"><div>👤 還沒登入<small>現在資料只存在這台電腦</small></div></div><button class="mini pri" id="stLogin">登入</button>`}</div>
     ${S.updateReady?`<button class="mini pri" id="stUpd">新版本 ${esc(S.updateReady)} 已下載，立刻更新</button>`:''}
     <div><span class="lab">怎麼稱呼你${c.uid?'<span class="hint">　只改清單上打招呼的稱呼，登入用的名字不會變</span>':''}</span><input class="inp" id="stName" value="${esc((s.nick||'').trim()||s.name||'')}" placeholder="${esc(s.name||'例如：小杰')}"></div>
@@ -97,22 +97,18 @@ function openSettings(){
       <button class="mini" id="stGuide">不知道在哪？點我，一步一步帶你拿</button>`}
       <div class="hint">金鑰用的是你自己 Google 帳號的免費額度。輸入的句子會送到 Google 處理，請不要打學生或同事的個資。</div>`)}
     ${G('backup','💾 備份','每週自動備份、找回刪掉的東西',`<div id="bkBox"><div class="hint">讀取中…</div></div>`)}
-    ${G('other','⚙ 其他','開機、手機、更新、說明',`
+    ${G('other','⚙ 其他','開機、更新、說明',`
       <div class="set"><div>開機自動打開</div>${sw('stAuto', s.autostart)}</div>
-      <button class="mini pri" id="stPhone">📱 想在手機上用嗎？</button>
       <button class="mini" id="stChk">檢查更新</button>
       <button class="mini" id="stLog">更新紀錄（每一版改了什麼）</button>
       <button class="mini" id="stTour">再看一次新手導覽</button>
-      ${c.uid?'<button class="mini" id="stTeam">👥 團隊功能介紹（白板、庫存、派任務）</button>':''}
-      ${c.uid?'<button class="mini" id="stLeave">🏖 請假交接（把那幾天的事寄給代理人）</button>':''}
       <div class="line"><button class="mini" id="stData" style="flex:1">打開紀錄資料夾</button><button class="mini" id="stQuit" style="flex:1;color:#8A2F17">結束程式</button></div>`)}
-    <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>右下角工作列的圖示按右鍵也能找到選單</div>`, '');
+    <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>白板、庫存、指派、請假交接這些功能在上面的「⋯」</div>`, '');
   document.querySelectorAll('details.sg').forEach(d=>d.ontoggle=()=>{ d.open?SETG.add(d.dataset.g):SETG.delete(d.dataset.g); if (d.open && d.dataset.g==='backup') drawBackup(); });
   if (SETG.has('backup')) drawBackup();
   const put = async (k,v)=>{ S.settings[k]=v; applyLook(); await api('/api/settings',{[k]:v}); };
   const sn=$('#stName'); if (sn) sn.onchange=async ev=>{ const v=ev.target.value.trim(); if (c.uid) await put('nick', v===s.name?'':v); else { await put('name', v); await put('nick', ''); } render(); toast(v?`好，之後叫你「${v}」`:'改回用登入的名字'); };
   const sm=$('#stMembers'); if (sm) sm.onclick=()=>openMembers();
-  const stb=$('#stTeamB'); if (stb) stb.onclick=()=>openTeamBoard();
   const so=$('#stLogout'); if (so) so.onclick=doLogout;
   const sl=$('#stLogin'); if (sl) sl.onclick=()=>{ closeSheet(); readyDone=true; openLogin(); };
   const su=$('#stUpd'); if (su) su.onclick=()=>api('/api/update/install');
@@ -144,9 +140,6 @@ function openSettings(){
   const gd=$('#stGuide'); if(gd) gd.onclick=()=>{ closeSheet(); api('/api/ai/guide'); };
   $('#stData').onclick=()=>api('/api/folder',{which:'data'});
   $('#stLog').onclick=()=>openChangelog();
-  $('#stPhone').onclick=()=>openPhone();
-  const slv=$('#stLeave'); if (slv) slv.onclick=()=>{ closeSheet(); setTimeout(openLeave, 350); };
-  const stt=$('#stTeam'); if (stt) stt.onclick=()=>{ closeSheet(); setTimeout(openTeamIntro, 350); };
   $('#stTour').onclick=()=>{ closeSheet(); setTimeout(startTour, 380); };
   $('#stQuit').onclick=async()=>{ closeSheet(); await api('/api/window',{action:'quit'}); };
 }

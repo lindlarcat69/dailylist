@@ -314,3 +314,25 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .sb.pri{background:var(--accent);color:#fff}
 /* 有背景圖片時：直接壓在圖上的字加一圈白光，比較看得清楚 */
 body.hasimg .sec-h,body.hasimg #panel>header,body.hasimg .bar~.hint,body.hasimg .fi>.hint{text-shadow:0 0 4px rgba(255,255,255,.95),0 0 10px rgba(255,255,255,.8)}
+/* ⋯ 更多功能選單 */
+#menu{position:fixed;top:64px;right:22px;z-index:30;width:250px;max-height:calc(100vh - 90px);overflow:auto;background:rgba(255,253,246,.98);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(40,25,0,.25);padding:6px;display:none;flex-direction:column}
+#menu.on{display:flex;animation:mIn .16s var(--ease)}
+@keyframes mIn{from{opacity:0;transform:translateY(-6px)}}
+#menu button{display:flex;gap:10px;align-items:center;text-align:left;background:none;border:0;border-radius:10px;padding:8px 10px;cursor:pointer;font:inherit;color:inherit}
+#menu button:hover{background:rgba(31,111,90,.09)}
+#menu button span{font-size:1.15rem;width:24px;text-align:center}
+#menu button b{font-weight:600;font-size:.9rem;display:flex;flex-direction:column}
+#menu small{font-weight:400;font-size:.72rem;color:var(--ink3,#7a6e55)}
+#menu em{font-style:normal;font-weight:700;font-size:.72rem;color:#B23A1C}
+#menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+/* ☀ 早安卡片 */
+.hi{position:relative;margin:6px 0 10px;padding:12px 14px 12px;border-radius:16px;background:rgba(255,248,226,.92);border:1px solid rgba(230,180,80,.55);box-shadow:0 2px 8px rgba(120,80,0,.12);font-size:.88rem;line-height:1.55;transition:opacity .25s,transform .25s}
+.hi.bye{opacity:0;transform:translateY(-8px)}
+.hi b{font-size:.98rem;display:block;margin-bottom:2px}
+.hi ul{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+.hi li{display:flex;gap:6px}
+.hix{position:absolute;top:6px;right:8px;width:26px;height:26px;border:0;border-radius:50%;background:transparent;font-size:1.1rem;color:var(--ink3,#7a6e55);cursor:pointer}
+.hix:hover{background:rgba(0,0,0,.06)}
+.empty.big{text-align:center;padding:40px 10px;line-height:1.8}
+#toast.undo{pointer-events:auto;display:flex;align-items:center;gap:12px}
+#toast button{background:none;border:0;color:#FFD66B;font:inherit;font-weight:700;cursor:pointer;padding:2px 4px}

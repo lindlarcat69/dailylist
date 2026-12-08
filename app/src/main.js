@@ -1170,10 +1170,18 @@ const API = {
   },
   'task/delete'(b) {
     if (String(b.id).startsWith('as_')) return { ok: false, msg: '這是別人指派的，只有指派的人能刪' };
+    const t0 = D.tasks.find(t => t.id === b.id), marks = {};
+    for (const k of ['done', 'skipped', 'moved']) if (D[k][b.id]) marks[k] = D[k][b.id];
     D.tasks = D.tasks.filter(t => t.id !== b.id);
     D.deleted[b.id] = Date.now();
     for (const k of ['done', 'skipped', 'moved', 'snooze', 'reminded']) delete D[k][b.id];
-    save(); return { ok: true };
+    save(); return { ok: true, snap: t0 ? { task: JSON.parse(JSON.stringify(t0)), marks } : null };
+  },
+  'task/restore'(b) {   // 刪錯了按「復原」：用新的編號放回去（舊編號已經記成刪掉，雲端同步才不會打架）
+    const t = b.task; if (!t) return { ok: false };
+    const id = newId(); D.tasks.push({ ...t, id, mtime: Date.now() });
+    for (const [k, v] of Object.entries(b.marks || {})) D[k][id] = v;
+    save(); markDirty(); return { ok: true };
   },
   async open(b) { const t = task(b.id); if (!t) return { ok: false, msg: '找不到任務' }; return doOpen(t, b.date); },
   test(b) {

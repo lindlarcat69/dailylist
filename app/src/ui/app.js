@@ -205,7 +205,7 @@ function drawAssign(){
     if (b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='確定刪除？'; return; }
     try{ await Cloud.unassign(b.dataset.ad); toast('已刪除，大家的清單上也會拿掉'); }catch(e){ toast('刪不掉：'+e.message,true); } });
 }
-$('#bAsg').onclick=openAssign;
+$('#bMore').onclick=openMenu;
 
 /* 成員管理（管理者） */
 let MBX = '', HL = {}, MBE = '', USE = null;
