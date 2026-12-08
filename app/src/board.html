@@ -600,7 +600,9 @@ $('#tidy').onclick = async () => {
   list.forEach((n, i) => { const s = slot(i), rot = ((i * 37) % 5 - 2) * .6; POS[n.id] = { x: s.x, y: s.y, rot };
     const el = cv.querySelector(`.note[data-id="${n.id}"]`); if (el) { el.classList.add('tidy'); setTimeout(() => el.classList.remove('tidy'), 700); } });
   draw(); toast('排好了');
-  for (const n of list) { const p = POS[n.id]; try { await rpc('moveNote', n.id, p.x, p.y, p.rot); } catch (e) { toast('有些位置沒存到：' + e.message, true); break; } }
+  // 先把排好的位置記下來：存第一張時雲端會傳回新資料、白板會重畫，到時 POS 可能已經被換掉
+  const want = list.filter(n => !(n.x != null && Math.abs(n.x - POS[n.id].x) < 1 && Math.abs(n.y - POS[n.id].y) < 1)).map(n => [n.id, { ...POS[n.id] }]);   // 本來就在對的位置的不用再存
+  for (const [id, p] of want) { try { await rpc('moveNote', id, p.x, p.y, p.rot); } catch (e) { toast('有些位置沒存到：' + e.message, true); break; } }
 };
 
 /* ── 📦 庫存表 ── */
