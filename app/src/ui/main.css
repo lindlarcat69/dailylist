@@ -325,14 +325,10 @@ body.hasimg .sec-h,body.hasimg #panel>header,body.hasimg .bar~.hint,body.hasimg 
 #menu small{font-weight:400;font-size:.72rem;color:var(--ink3,#7a6e55)}
 #menu em{font-style:normal;font-weight:700;font-size:.72rem;color:#B23A1C}
 #menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
-/* ☀ 早安卡片 */
-.hi{position:relative;margin:6px 0 10px;padding:12px 14px 12px;border-radius:16px;background:rgba(255,248,226,.92);border:1px solid rgba(230,180,80,.55);box-shadow:0 2px 8px rgba(120,80,0,.12);font-size:.88rem;line-height:1.55;transition:opacity .25s,transform .25s}
-.hi.bye{opacity:0;transform:translateY(-8px)}
-.hi b{font-size:.98rem;display:block;margin-bottom:2px}
-.hi ul{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
-.hi li{display:flex;gap:6px}
-.hix{position:absolute;top:6px;right:8px;width:26px;height:26px;border:0;border-radius:50%;background:transparent;font-size:1.1rem;color:var(--ink3,#7a6e55);cursor:pointer}
-.hix:hover{background:rgba(0,0,0,.06)}
+/* 早安小卡（跳出來的） */
+.hit{font-size:1.25rem;font-weight:700;text-align:center;margin:2px 0 4px}
+.hil{margin:0;padding:10px 12px;list-style:none;display:flex;flex-direction:column;gap:6px;background:rgba(255,248,226,.9);border:1px solid rgba(230,180,80,.45);border-radius:12px;font-size:.88rem;line-height:1.5;text-align:left}
+.hil li{display:flex;gap:8px}
 .empty.big{text-align:center;padding:40px 10px;line-height:1.8}
 #toast.undo{pointer-events:auto;display:flex;align-items:center;gap:12px}
 #toast button{background:none;border:0;color:#FFD66B;font:inherit;font-weight:700;cursor:pointer;padding:2px 4px}

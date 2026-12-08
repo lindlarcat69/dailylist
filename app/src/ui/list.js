@@ -26,7 +26,7 @@ function render(){
   $('#bNote').style.display = (S.cloud && S.cloud.uid && window.Cloud) ? '' : 'none';
   noteDot();
   $('#asgN').style.display = lateN ? '' : 'none'; $('#asgN').textContent = lateN;
-  let h = hiCard();
+  let h = ''; maybeHi();
   const anyItems = v.sections.some(sc=>sc.items.length);
   if (!anyItems) h += `<div class="empty big">${v.weekend?'今天放假，沒有要做的事 🌿':'今天沒有要做的事<br>按右上角 ＋ 新增'}</div>`;
   for (const sec of v.sections){
@@ -70,7 +70,6 @@ $('#list').addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if(!b) return;
   const a=b.dataset.a;
   if (a==='all') return openAll();
-  if (a==='hix'){ localStorage.setItem('hiX', todayStr()); const h=document.querySelector('.hi'); if (h){ h.classList.add('bye'); setTimeout(render, 260); } return; }
   if (a==='sec'){
     const sec=b.closest('.sec'), k=sec.dataset.sec;
     sec.classList.toggle('open'); sec.classList.contains('open')?ui.openSec.add(k):ui.openSec.delete(k);
@@ -428,14 +427,27 @@ function hiItems(){
   } catch(e){}
   return out;
 }
-function hiCard(){
-  const td = todayStr(); if (localStorage.getItem('hiX') === td) return '';
-  const s = S.settings, who = (s.nick||'').trim() || s.name || '';
-  const its = hiItems();
-  return `<div class="hi"><button class="hix" data-a="hix" title="今天不再出現">×</button>
-    <b>☀ ${esc(greet())}${who?'，'+esc(who):''}！</b>
-    ${its.length ? `<div>今天除了例行的，還有：</div><ul>${its.slice(0,6).map(x=>`<li><span>${x.i}</span>${esc(x.t)}</li>`).join('')}</ul>${its.length>6?`<div class="hint">還有 ${its.length-6} 件，往下看清單</div>`:''}`
-      : `<div>今天只有例行的事，照平常做就好 👍</div>`}</div>`;
+/* 每天第一次打開清單時跳出來（像新手導覽那樣），看完按「知道了」今天就不再出現 */
+let hiWait = 0;
+function maybeHi(){
+  const td = todayStr(); if (localStorage.getItem('hiX') === td || hiWait) return;
+  hiWait = setTimeout(()=>{ hiWait = 0;
+    if (localStorage.getItem('hiX') === td) return;
+    const busy = $('#modal').classList.contains('on') || $('#tour').classList.contains('on') || $('#sheet').classList.contains('on') || document.body.classList.contains('collapsed');
+    const cloudWait = window.Cloud && Cloud.current() && !(NT.loaded && STKOK) && (Date.now() - (window.__t0||0) < 15000);   // 雲端的庫存還沒讀進來就再等一下
+    if (busy || cloudWait) return maybeHi();
+    openHi();
+  }, 1500);
+}
+function openHi(){
+  localStorage.setItem('hiX', todayStr());
+  const s = S.settings, who = (s.nick||'').trim() || s.name || '', its = hiItems();
+  modal(`<div class="hit">${esc(greet())}${who?'，'+esc(who):''}</div>
+    ${its.length ? `<div class="hint" style="font-size:.88rem">今天除了例行的，還有：</div>
+      <ul class="hil">${its.slice(0,8).map(x=>`<li><span>${x.i}</span>${esc(x.t)}</li>`).join('')}</ul>${its.length>8?`<div class="hint">還有 ${its.length-8} 件，在清單裡</div>`:''}`
+      : `<div class="hint" style="font-size:.9rem;text-align:center;padding:4px 0 6px">今天只有例行的事，照平常做就好 👍</div>`}
+    <button class="btn pri" id="hiOk" style="flex:none">知道了</button>`);
+  $('#hiOk').onclick = closeModal;
 }
 /* ── ⋯ 更多功能選單 ── */
 function openMenu(){
