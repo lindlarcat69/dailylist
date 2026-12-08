@@ -778,11 +778,14 @@ function openStockNew(zone0){
   zone0 = zone0 || ui.zone || ZONES[0][0];
   pop(`<button class="x">✕</button><h2 style="font-size:1.2rem">新增品項到「📦 ${esc(ui.board)}・${zoneName(zone0)}」</h2>
     <div class="cols2"><label class="lab">品名<input class="inp" id="snN" placeholder="例如：凍番茄"></label><label class="lab">規格（可不填）<input class="inp" id="snS" placeholder="例如：1kg/包"></label></div>
-    <div class="cols2"><label class="lab">放在<select class="inp" id="snZ">${ZONES.map(([z, l]) => `<option value="${z}" ${zone0 === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="lab">單位（自己打）<input class="inp" id="snU" placeholder="包、箱、kg…"></label></div>
-    <div class="cols2"><label class="lab">現在數量<input class="inp" id="snQ" type="number" step="any" min="0" placeholder="例如 3"></label><label class="lab">效期（可不填）<input class="inp" id="snE" type="date"></label></div>
+    <div class="cols2"><label class="lab">現在數量<input class="inp" id="snQ" type="number" step="any" min="0" placeholder="例如 3"></label><label class="lab">單位（自己打）<input class="inp" id="snU" placeholder="包、箱、kg…"></label></div>
+    <div class="cols2"><label class="lab">放在<select class="inp" id="snZ">${ZONES.map(([z, l]) => `<option value="${z}" ${zone0 === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="lab">效期（可不填）<input class="inp" id="snE" type="date"></label></div>
     <div class="row" style="justify-content:flex-end"><button class="btn" id="snX">取消</button><button class="btn pri" id="snGo">新增</button></div>`, 'form');
   setTimeout(() => $('#snN').focus(), 100);
   $('#snX').onclick = closePop;
+  // 打完按 Enter 跳到下一格，最後一格按 Enter 就新增
+  const order = ['snN', 'snS', 'snQ', 'snU', 'snZ', 'snE'];
+  order.forEach((id, i) => $('#' + id).addEventListener('keydown', ev => { if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); i < order.length - 1 ? $('#' + order[i + 1]).focus() : $('#snGo').click(); }));
   $('#snGo').onclick = async () => {
     const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
     const q = +$('#snQ').value || 0, exp = $('#snE').value || '', zone = $('#snZ').value;
