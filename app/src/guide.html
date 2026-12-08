@@ -62,21 +62,22 @@ input:focus{border-color:var(--accent)}
     <div class="step" data-s="1">
       <span class="n">第 2 步</span>
       <h2>同意使用條款（第一次才會有）</h2>
-      <p>第一次用會跳出一個條款視窗，把方框勾起來，再按「Continue／繼續」。</p>
+      <p>第一次用會跳出一個條款視窗，把方框勾起來，再按「<b>Continue</b>」。<br>同意之後，Google 通常會自動幫你建好一把金鑰。</p>
       <div class="demo"><div class="check"><span class="box">✓</span>I consent to the Terms of Service…</div><span class="fake-btn">Continue</span></div>
       <p>沒有出現這個視窗，就直接按「下一步」。</p>
     </div>
     <div class="step" data-s="2">
       <span class="n">第 3 步</span>
-      <h2>建立一把金鑰</h2>
-      <p>在右上角找到「<b>Create API key</b>」（或「建立 API 金鑰」）按下去。<br>已經有一把了的話，可以直接跳到下一步複製那一把。<br>如果問你要放在哪個專案，選預設的、或按建立就好。</p>
-      <div class="demo"><span class="fake-btn">🔑 Create API key</span></div>
+      <h2>找到你的金鑰</h2>
+      <p>網頁標題是「<b>API Keys</b>」。看中間的表格：<br>有一行寫著「<b>Gemini API Key</b>」、專案是「<b>Default Gemini Project</b>」，那就是你的金鑰，直接按「下一步」。</p>
+      <div class="demo"><div class="fake-key" style="flex-direction:column;align-items:flex-start;gap:2px"><span style="flex:none">…Ab12　Gemini API Key</span><span style="flex:none;color:#1a73e8;font-size:.82rem">Default Gemini Project</span></div></div>
+      <p>表格是空的，才按右上角的「<b>Create API key</b>」建一把。<br>旁邊的「<b>Set up billing</b>」<b>不要按</b>，免費的就夠用了。</p>
     </div>
     <div class="step" data-s="3">
       <span class="n">第 4 步</span>
       <h2>按「複製」</h2>
-      <p>金鑰是一長串英文數字（<b>AIza</b> 或 <b>AQ.</b> 開頭）。在金鑰那一列按「複製」圖示 📋 就好，不用貼到任何地方，我會自動抓到。</p>
-      <div class="demo"><div class="fake-key"><span>…Ab12　Gemini API Key</span><span class="copy">📋</span></div></div>
+      <p>那一行的右邊有四個小圖示，按<b>第一個</b>（兩個方框疊在一起的「複製」）。<br>不用貼到任何地方，我會自動抓到。</p>
+      <div class="demo"><div class="fake-key"><span>…Ab12</span><span class="copy" title="複製">⧉</span><span style="flex:none;opacity:.45;letter-spacing:6px">$ ▮ ◫</span></div></div>
       <div class="wait" id="wait"><span class="spin"></span><span id="waitT">等你按複製…</span></div>
       <button class="link" id="manual">複製了沒反應？我自己貼上</button>
       <div id="manualBox" style="display:none;gap:8px;flex-direction:column"><input id="mk" placeholder="貼上金鑰（AIza 或 AQ. 開頭）"><button class="btn pri" id="mkGo" style="flex:none">確定</button></div>

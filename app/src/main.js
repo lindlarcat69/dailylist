@@ -791,7 +791,7 @@ function asgSync(b) {
 
 
 // ───────── AI 金鑰與引導視窗 ─────────
-const AISTUDIO_URL = 'https://aistudio.google.com/apikey';
+const AISTUDIO_URL = 'https://aistudio.google.com/api-keys';
 // Google 的金鑰有舊格式（AIza…）和新格式（AQ.…）
 const KEY_RE = /(AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_\-.]{20,})/;
 const KEY_RE_FULL = /^(AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_\-.]{20,})$/;
