@@ -202,7 +202,7 @@ function watchStock() {
   if (unsubStk) { unsubStk(); unsubStk = null; }
   if (!unsubCat) unsubCat = onSnapshot(doc(db, 'meta', 'stockcats'), d => { CATCFG = d.exists() ? d.data() : null; if (PAGE === 'stock') render(); }, () => {});
   const col = collection(db, 'stock'), plain = d => ({ id: d.id, ...d.data() });
-  const done = list => { STK = list; autoPlans(list); if (PAGE === 'stock') render(); };
+  const done = list => { STK = list; for (const u of UNDO) if (!u.after) { const it = list.find(q => q.id === u.id); if (it) u.after = usig(it); } autoPlans(list); if (PAGE === 'stock') render(); };
   if (me.role === 'admin') { unsubStk = onSnapshot(col, s => done(s.docs.map(plain)), () => {}); return; }
   const vs = mySites(), parts = {};
   const us = vs.map(v => onSnapshot(query(col, where('site', '==', v)), s => { parts[v] = s.docs.map(plain); if (vs.every(x => parts[x])) done(vs.flatMap(x => parts[x])); }, () => {}));
@@ -233,7 +233,18 @@ async function stockOp(id, op, a, quiet) {
 }
 /** 改完跳「復原」：放回改之前的批次、單位、預扣 */
 const snap = it => ({ batches: JSON.parse(JSON.stringify(it.batches || [])), unit: it.unit || '', plans: JSON.parse(JSON.stringify(it.plans || [])) });
-function undoToast(msg, it, prev, what) { toast(msg, false, async () => { if (await stockOp(it.id, 'restore', { prev, what })) toast('復原了'); }); }
+/* 復原：一步一步往回（改了 A、B、C → 按一次回 C，再按一次回 B…），最多記 30 步 */
+const UNDO = [];
+const usig = it => JSON.stringify([it.batches || [], it.unit || '', it.plans || []]);
+function undoToast(msg, it, prev, what) { UNDO.push({ id: it.id, name: it.name, prev, what, after: null }); if (UNDO.length > 30) UNDO.shift(); toast(msg, false, undoLast); if (PAGE === 'stock' && !$('#sheet').classList.contains('on')) render(); }
+async function undoLast() {
+  if (needUnlock()) return;
+  const u = UNDO[UNDO.length - 1]; if (!u) return toast('沒有可以復原的了');
+  const it = (STK || []).find(x => x.id === u.id);
+  if (!it || it.deleted) { UNDO.pop(); render(); return toast(`「${u.name}」已經不在了，這一步不能復原`, true); }
+  if (u.after && usig(it) !== u.after) { UNDO.pop(); render(); return toast(`「${u.name}」後來被別人改過，這一步不能復原`, true); }
+  if (await stockOp(u.id, 'restore', { prev: u.prev, what: u.what })) { UNDO.pop(); render(); toast(`復原了：${u.name}（${u.what}）${UNDO.length ? `・還可以再復原 ${UNDO.length} 步` : ''}`, false, UNDO.length ? undoLast : null); }
+}
 /* 🔒 預設鎖住：要改庫存先按「開始盤點」，10 分鐘沒動作自動鎖回去（手滑點到不會改） */
 const LOCK = { until: 0 };
 const unlocked = () => Date.now() < LOCK.until;
@@ -265,9 +276,9 @@ function renderStock() {
     ${stkSites().length > 1 ? `<div class="chips">${stkSites().map(x => `<button data-site="${x}" class="${x === SK.site ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
     ${showAll ? `<nav class="seg"><button data-kind="food" class="${SK.kind === 'food' ? 'on' : ''}">🥬 食材</button><button data-kind="supply" class="${SK.kind === 'supply' ? 'on' : ''}">🧽 資材</button></nav>` : ''}
     <nav class="seg zones">${ZS.map(([z, l]) => `<button data-z="${z}" class="${SK.zone === z ? 'on' : ''} z-${z}">${l} <small>${all.filter(x => x.zone === z).length}</small></button>`).join('')}</nav>
-    ${cats.length ? `<div class="chips cats"><button id="ctAll" class="${!sel || sel.length === allCats.length ? 'on' : ''}">全選</button>${allCats.map(c => `<button data-ct="${esc(c)}" class="${picked(c) ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>` : ''}
+    ${cats.length ? `<div class="chips cats"><button id="ctAll" class="${!sel || sel.length === allCats.length ? 'on' : ''}">全選</button>${allCats.map(c => `<button data-ct="${esc(c)}" class="${sel && sel.includes(c) ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>` : ''}
     <input class="srch" id="skQ" placeholder="🔍 找品項" value="${esc(SK.q)}">
-    <div class="lockbar ${unlocked() ? 'on' : ''}">${unlocked() ? '🔓 盤點中（10 分鐘沒動作會自動鎖回）' : '🔒 只能看，要改先按'}<button class="ghost sm" id="lkGo">${unlocked() ? '鎖住' : '🔓 開始盤點'}</button></div>
+    <div class="lockbar ${unlocked() ? 'on' : ''}">${unlocked() ? '🔓 盤點中（10 分鐘沒動作會自動鎖回）' : '🔒 只能看，要改先按'}<span>${UNDO.length ? `<button class="ghost sm" id="unGo">↶ 復原（${UNDO.length}）</button> ` : ''}<button class="ghost sm" id="lkGo">${unlocked() ? '鎖住' : '🔓 開始盤點'}</button></span></div>
     ${STK === null ? '<p class="muted pad">讀取中…</p>' : list.length ? list.map(stkRow).join('') : `<p class="muted pad">${q ? '找不到' : '這裡還沒有品項'}</p>`}
     <button class="pri big" id="skNew">＋ 新增品項</button>
     <p class="muted pad foot">「－」會先扣最早進貨的那批・點數字可以直接改・點品名看每一批和效期${mine.length > 1 ? '' : `<br><button class="ghost sm" id="skAll">${showAll ? `只看${mine[0] === 'supply' ? '資材' : '食材'}` : '顯示全部（食材和資材）'}</button>`}</p>`;
@@ -283,10 +294,12 @@ function renderStock() {
   sq.addEventListener('compositionend', () => { comp = false; clearTimeout(SK.t); SK.t = setTimeout(go, 60); });
   sq.oninput = e => { if (comp || e.isComposing) return; clearTimeout(SK.t); SK.t = setTimeout(go, 200); };
   $('#lkGo').onclick = () => { LOCK.until = unlocked() ? 0 : Date.now() + 10 * 60 * 1000; render(); };
+  const ug = $('#unGo'); if (ug) ug.onclick = undoLast;
   const saveSel = v => { if (v && v.length === allCats.length) v = null; localStorage.setItem(selKey, JSON.stringify(v)); render(); };
   const ca = $('#ctAll'); if (ca) ca.onclick = () => saveSel(null);
-  document.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { const c = b.dataset.ct, cur = sel ? sel.slice() : allCats.slice();
-    const i = cur.indexOf(c); i < 0 ? cur.push(c) : cur.splice(i, 1); saveSel(cur.length ? cur : null); });
+  // 全部的時候點一個 → 只看那一個；之後再點別的 → 加進來／拿掉
+  document.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { const c = b.dataset.ct;
+    if (!sel) return saveSel([c]); const cur = sel.slice(), i = cur.indexOf(c); i < 0 ? cur.push(c) : cur.splice(i, 1); saveSel(cur.length ? cur : null); });
   document.querySelectorAll('[data-sd]').forEach(b => b.onclick = async () => { const it = STK.find(x => x.id === b.dataset.id);
     if (needUnlock()) return;
     const d = +b.dataset.sd, t = SL.total(it); if (d < 0 && t <= 0) return toast('已經是 0 了');

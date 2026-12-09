@@ -307,7 +307,7 @@ const md = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMont
 const mdhm = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
 let toastT;
 function toast(t, bad, undo){ const el=$('#toast'); el.textContent=t; el.className='toast on'+(bad?' bad':'')+(undo?' undo':'');
-  if (undo){ const b=document.createElement('button'); b.textContent='復原'; b.onclick=async()=>{ el.className='toast'; clearTimeout(toastT); try{ await undo(); toast('復原了'); }catch(err){ toast('沒復原成功：'+err.message, true); } }; el.appendChild(b); }
+  if (undo){ const b=document.createElement('button'); b.textContent='復原'; b.onclick=async()=>{ el.className='toast'; clearTimeout(toastT); if (undo === undoClick) return undoClick(); try{ const m = await undo(); toast(m || '復原了', false, UNDO.length ? undoClick : null); }catch(err){ toast(err.message, true); } }; el.appendChild(b); }
   clearTimeout(toastT); toastT=setTimeout(()=>el.className='toast'+(bad?' bad':''), undo?6000:bad?4000:2300); }
 async function rpc(fn, ...args){ const r = await api('board/rpc', { fn, args }); if (!r || r.ok === false) throw new Error((r && r.msg) || '沒有成功'); return r.val; }
 
@@ -342,9 +342,11 @@ function drawTop(){
     const all = myKinds().length > 1 ? '' : `<button class="kall" id="kAll">${localStorage.getItem('stkAll') === '1' ? `只看${KINDN[myKinds()[0]].slice(3)}` : '顯示全部'}</button>`;
     const lk = `<button class="lk ${unlocked() ? 'on' : ''}" id="lkGo" title="${unlocked() ? '10 分鐘沒動作會自動鎖回去' : '平常鎖住只能看，手滑點到也不會改'}">${unlocked() ? '🔓 盤點中・按這裡鎖住' : '🔒 只能看・按這裡開始盤點'}</button>`;
     const cs = isAdmin() ? `<button class="kall" id="catSet" style="margin-left:6px">🏷 小類設定</button>` : '';
-    $('#cats').innerHTML = `${lk}${sw}<span class="hint" style="margin-left:10px">📦 ${esc(ui.board)} ${KINDN[ui.kind].slice(3)}庫存　・　點品項看每一批和異動紀錄　・　「⤢ 整頁」可以展開</span>${all}${cs}`;
+    const ub = UNDO.length ? `<button class="kall" id="unGo" style="margin-left:6px" title="一次回一步（Ctrl+Z）">↶ 復原（${UNDO.length}）</button>` : '';
+    $('#cats').innerHTML = `${lk}${sw}<span class="hint" style="margin-left:10px">📦 ${esc(ui.board)} ${KINDN[ui.kind].slice(3)}庫存　・　點品項看每一批和異動紀錄　・　「⤢ 整頁」可以展開</span>${all}${ub}${cs}`;
     $('#lkGo').onclick = () => { ui.unlockUntil = unlocked() ? 0 : Date.now() + 10 * 60 * 1000; drawTop(); drawStock(); const it = ui.stkOpen && $('#scrim').classList.contains('on') && (B.stock||[]).find(q => q.id === ui.stkOpen); if (it) openStock(it, true); };
     const cst = $('#catSet'); if (cst) cst.onclick = openCatSet;
+    const ug = $('#unGo'); if (ug) ug.onclick = undoClick;
     document.querySelectorAll('#cats [data-k]').forEach(b => b.onclick = () => { setKind(b.dataset.k); drawTop(); redraw(); });
     const ka = $('#kAll'); if (ka) ka.onclick = () => { const on = localStorage.getItem('stkAll') === '1'; localStorage.setItem('stkAll', on ? '0' : '1'); if (on) setKind(myKinds()[0]); drawTop(); redraw(); };
     return; }
@@ -659,7 +661,20 @@ function needUnlock(){ if (unlocked()) { touchLock(); return false; } toast('�
 setInterval(() => { if (ui.unlockUntil && !unlocked()) { ui.unlockUntil = 0; if (ui.mode === 'stock') { drawTop(); drawStock(); const op = $('#pop'); if (ui.stkOpen && op && $('#scrim').classList.contains('on')) { const it = (B.stock||[]).find(q => q.id === ui.stkOpen); if (it) openStock(it, true); } toast('🔒 10 分鐘沒動作，鎖回去了'); } } }, 20000);
 /* 改完跳「復原」：放回改之前的批次、單位、預扣 */
 const snap = it => ({ batches: JSON.parse(JSON.stringify(it.batches || [])), unit: it.unit || '', plans: JSON.parse(JSON.stringify(it.plans || [])) });
-const undoOf = (it, prev, what) => () => rpc('stockOp', it.id, 'restore', { prev, what, today: todayS() });
+/* 復原：一步一步往回（改了 A、B、C → 按一次回 C，再按一次回 B…），最多記 30 步 */
+const UNDO = [];
+const usig = it => JSON.stringify([it.batches || [], it.unit || '', it.plans || []]);
+const undoOf = (it, prev, what) => { UNDO.push({ id: it.id, name: it.name, prev, what, after: null }); if (UNDO.length > 30) UNDO.shift(); drawTop(); return undoLast; };
+async function undoLast(){
+  const u = UNDO[UNDO.length - 1]; if (!u) throw new Error('沒有可以復原的了');
+  const it = (B.stock || []).find(x => x.id === u.id);
+  if (!it || it.deleted) { UNDO.pop(); drawTop(); throw new Error(`「${u.name}」已經不在了，這一步不能復原`); }
+  if (u.after && usig(it) !== u.after) { UNDO.pop(); drawTop(); throw new Error(`「${u.name}」後來被別人改過，這一步不能復原（避免蓋掉別人的修改）`); }
+  await rpc('stockOp', u.id, 'restore', { prev: u.prev, what: u.what, today: todayS() }); UNDO.pop(); drawTop(); touchLock();
+  return `復原了：${u.name}（${u.what}）${UNDO.length ? `・還可以再復原 ${UNDO.length} 步` : ''}`;
+}
+async function undoClick(){ if (needUnlock()) return; try { toast(await undoLast(), false, UNDO.length ? undoClick : null); } catch (err) { toast(err.message, true); } }
+document.addEventListener('keydown', e => { if (ui.mode === 'stock' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.target.closest('input,textarea,select')) { e.preventDefault(); undoClick(); } });
 /* 大幅變動（改成 0、或一次變超過一半）多問一次 */
 function askSure(msg){ return new Promise(res => { const d = document.createElement('div'); d.className = 'sure';
   d.innerHTML = `<div class="sure-in"><div>${msg}</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-n>取消</button><button class="btn pri" data-y>確定</button></div></div>`;
@@ -700,7 +715,7 @@ function drawStock(){
   const zs = ui.zone ? ZONES.filter(z => z[0] === ui.zone) : ZONES;
   $('#stk').innerHTML = `<div class="zones ${ui.zone ? 'one' : ''}">${zs.map(([z, l]) => { const list = stockList(z);
     const cats = catsOf(z), allList = stockList(z, true), sel = catSel(z), hasNone = allList.some(x => !cats.includes(x.cat || '')), allCats = [...cats, ...(hasNone ? ['未分類'] : [])];
-    const chips = cats.length ? `<div class="cchips"><button data-cz="${z}" data-call="1" class="${!sel ? 'on' : ''}">全選</button>${allCats.map(c => `<button data-cz="${z}" data-ct="${esc(c)}" class="${!sel || sel.includes(c) ? 'on' : ''}" style="--c:${c === '未分類' ? '#999' : CAT_COL[cats.indexOf(c) % CAT_COL.length]}">${esc(c)}</button>`).join('')}</div>` : '';
+    const chips = cats.length ? `<div class="cchips"><button data-cz="${z}" data-call="1" class="${!sel ? 'on' : ''}">全選</button>${allCats.map(c => `<button data-cz="${z}" data-ct="${esc(c)}" class="${sel && sel.includes(c) ? 'on' : ''}" style="--c:${c === '未分類' ? '#999' : CAT_COL[cats.indexOf(c) % CAT_COL.length]}">${esc(c)}</button>`).join('')}</div>` : '';
     return `<section class="zone z-${z}" data-zone="${z}"><header><b>${l}</b><span>${list.length === allList.length ? list.length : `${list.length}／${allList.length}`} 項</span><button class="za" data-zadd="${z}" title="新增${l}的品項">＋ 新增</button><button class="zx" data-zh="${z}">${ui.zone ? '← 回到三欄' : '⤢ 整頁'}</button></header>${chips}
       <div class="zb" data-zb="${z}">${list.length ? list.map(stockCard).join('') : `<div class="none">${ui.q ? '找不到' : `還沒有${l}的品項<br>按上面「＋ 新增」、在這裡點兩下，或從別欄拖過來`}</div>`}</div></section>`; }).join('')}</div>`;
 }
@@ -710,7 +725,9 @@ $('#stk').addEventListener('click', async e => {
   if (cz) { const z = cz.dataset.cz, cats = catsOf(z), all = stockList(z, true), allCats = [...cats, ...(all.some(x => !cats.includes(x.cat || '')) ? ['未分類'] : [])];
     let sel = catSel(z);
     if (cz.dataset.call) sel = null;
-    else { const c = cz.dataset.ct; sel = sel ? sel.slice() : allCats.slice(); const i = sel.indexOf(c); i < 0 ? sel.push(c) : sel.splice(i, 1); if (!sel.length || sel.length === allCats.length) sel = null; }
+    else { const c = cz.dataset.ct;   // 全部的時候點一個 → 只看那一個；之後再點別的 → 加進來／拿掉
+      if (!sel) sel = [c]; else { sel = sel.slice(); const i = sel.indexOf(c); i < 0 ? sel.push(c) : sel.splice(i, 1); }
+      if (!sel.length || sel.length === allCats.length) sel = null; }
     localStorage.setItem('stkCat|' + z, JSON.stringify(sel)); drawStock(); return; }
   const za = e.target.closest('[data-zadd]'); if (za) { if (!needUnlock()) openStockNew(za.dataset.zadd); return; }
   const card = e.target.closest('.sc'); if (!card || ui.sdragged) return;
@@ -1037,6 +1054,7 @@ function apply(x){
   const sig = JSON.stringify([x.notes, x.stock, x.me, x.sites, x.fresh, x.cats]);
   if (sig === lastSig && !x.prefill) return; lastSig = sig;
   B = { notes: x.notes || [], stock: x.stock || [], me: x.me, sites: x.sites || [], fresh: x.fresh || [], cats: x.cats || null };
+  for (const u of UNDO) if (!u.after) { const it = B.stock.find(q => q.id === u.id); if (it) u.after = usig(it); }   // 記下「改完之後」的樣子，復原前比對有沒有被別人改過
   // 雲端位置更新後，清掉本機暫存
   for (const n of B.notes) { const p = POS[n.id]; if (p && n.x != null && Math.abs(n.x - p.x) < 1 && Math.abs(n.y - p.y) < 1) delete POS[n.id]; }
   $('#wait').style.display = B.me ? 'none' : 'grid';
