@@ -94,6 +94,17 @@ small.amb{color:#9A5A00;font-weight:600} small.late{font-weight:600}
   padding:10px 16px;border-radius:14px;font-size:.92rem;transition:all .3s;pointer-events:none;max-width:90%;z-index:9}
 #toast.on{transform:translate(-50%,0);opacity:1} #toast.bad{background:rgba(138,47,23,.95)}
 .dupw{background:#FFF1DC;border:1px solid #E8B36A;color:#7A4300;border-radius:12px;padding:10px 12px;font-size:.88rem;line-height:1.6;margin:6px 0}
+.lockbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 14px;padding:8px 12px;border-radius:12px;background:#F3EEE2;color:#6b5d3f;font-size:.85rem}
+.lockbar.on{background:#E3F3EA;color:#1f6f5a}
+.sheet-in .lockbar{margin:6px 0}
+.sheet-in.locked button:not(.unl):not(#siX), .sheet-in.locked input, .sheet-in.locked select{pointer-events:none;opacity:.45}
+.pulse{animation:pls .9s}
+@keyframes pls{0%,100%{transform:scale(1)}50%{transform:scale(1.12);background:#FFE7A8}}
+.ctag{font-style:normal;font-size:.68rem;font-weight:700;color:#fff;background:var(--c);border-radius:6px;padding:1px 5px;margin-right:5px;vertical-align:1px}
+.row.stk.zero{opacity:.55}
+.chips.cats button{font-size:.78rem;padding:4px 9px}
+#toast.undo{display:flex;gap:12px;align-items:center;pointer-events:auto}
+#toast button{background:none;border:0;color:#FFD66B;font:inherit;font-weight:700}
 </style>
 </head>
 <body>

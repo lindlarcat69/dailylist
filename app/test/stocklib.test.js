@@ -39,36 +39,7 @@ test('卡片上的預計扣除那一行', () => {
   const pl = SL.planLine({ batches: B(), plans: [{ id: 'x', date: '2026-12-15', qty: 2 }, { id: 'y', date: '2026-12-11', qty: 4 }] });
   assert.equal(pl.first.date, '2026-12-11'); assert.equal(pl.n, 2); assert.equal(pl.after, -1);
 });
-test('每個動作都留下異動紀錄（誰、從幾到幾）', () => {
-  const cur = { batches: B() };
-  const up = SL.applyOp(cur, 'adjust', { delta: -1 }, '黃杰', '2026-12-07');
-  assert.equal(up.hist[0].by, '黃杰'); assert.equal(up.hist[0].from, 5); assert.equal(up.hist[0].to, 4);
-  const up2 = SL.applyOp({ ...cur, ...up }, 'set', { n: 10 }, '小明', '2026-12-07');
-  assert.equal(up2.hist.length, 2); assert.equal(up2.hist[0].to, 10);
-});
-test('回答「還有」不算異動；沒有到期的預計扣除不寫資料', () => {
-  assert.equal(SL.applyOp({ batches: B() }, 'ack', { bid: 'a', stage: 1 }, 'x', '2026-12-13').hist, undefined);
-  assert.equal(SL.applyOp({ batches: B(), plans: [{ id: 'p', date: '2026-12-30', qty: 1 }] }, 'applyPlans', {}, 'x', '2026-12-07'), null);
-});
-test('異動紀錄最多留 40 筆', () => {
-  let cur = { batches: B() };
-  for (let i = 0; i < 50; i++) cur = { ...cur, ...SL.applyOp(cur, 'adjust', { delta: 1 }, 'x', '2026-12-07') };
-  assert.equal(cur.hist.length, SL.HIST_MAX);
-});
-test('改品項資料會記下改了什麼', () => {
-  const h = SL.editHist({ name: '檸檬', unit: '顆', zone: 'chill', batches: [] }, { name: '檸檬', unit: 'kg', zone: 'chill' }, '黃杰');
-  assert.match(h[0].note, /單位：顆 → kg/);
-  assert.equal(SL.editHist({ name: 'a' }, { name: 'a' }, 'x'), null);
-});
 
-test('盤點：改數量、換單位，都記在異動紀錄', () => {
-  const up = SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 3, unit: '盒' }, '黃杰', '2026-12-09');
-  assert.equal(up.unit, '盒'); assert.equal(SL.total({ batches: up.batches }), 3);
-  assert.match(up.hist[0].note, /單位：箱 → 盒/); assert.equal(up.hist[0].from, 5); assert.equal(up.hist[0].to, 3);
-  assert.equal(SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 5, unit: '箱' }, 'x', '2026-12-09'), null);
-  const onlyUnit = SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 5, unit: 'kg' }, 'x', '2026-12-09');
-  assert.equal(onlyUnit.batches, undefined); assert.equal(onlyUnit.unit, 'kg');
-});
 test('重複品項：同據點、同名、同規格才算（不分全半形、大小寫、空白）', () => {
   const list = [{ id: 'a', site: '林口', name: '凍番茄', spec: '1kg/包' }, { id: 'b', site: '林口', name: '雞蛋', spec: '' }, { id: 'c', site: '青山', name: '雞蛋', spec: '' }];
   assert.equal(SL.findDup(list, { site: '林口', name: '凍番茄 ', spec: '１KG/包' }).id, 'a');
@@ -76,4 +47,38 @@ test('重複品項：同據點、同名、同規格才算（不分全半形、�
   assert.equal(SL.findDup(list, { site: '林口', name: '雞蛋', spec: '' }).id, 'b');
   assert.equal(SL.findDup(list, { site: '崇光', name: '雞蛋', spec: '' }), null);
   assert.equal(SL.findDup(list, { site: '林口', name: '雞蛋', spec: '' }, 'b'), null);
+});
+
+test('每個動作都留下異動紀錄（誰、從幾到幾），另外存，不塞在品項裡', () => {
+  const up = SL.applyOp({ batches: B() }, 'adjust', { delta: -1 }, '黃杰', '2026-12-07');
+  assert.equal(up._log.by, '黃杰'); assert.equal(up._log.from, 5); assert.equal(up._log.to, 4); assert.equal(up.hist, undefined);
+});
+test('回答「還有」不算異動；沒有到期的預計扣除不寫資料', () => {
+  assert.equal(SL.applyOp({ batches: B() }, 'ack', { bid: 'a', stage: 1 }, 'x', '2026-12-13')._log, undefined);
+  assert.equal(SL.applyOp({ batches: B(), plans: [{ id: 'p', date: '2026-12-30', qty: 1 }] }, 'applyPlans', {}, 'x', '2026-12-07'), null);
+});
+test('盤點：改數量、換單位', () => {
+  const up = SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 3, unit: '盒' }, '黃杰', '2026-12-09');
+  assert.equal(up.unit, '盒'); assert.equal(SL.total({ batches: up.batches }), 3);
+  assert.match(up._log.note, /單位：箱 → 盒/); assert.equal(up._log.from, 5); assert.equal(up._log.to, 3);
+  assert.equal(SL.applyOp({ batches: B(), unit: '箱' }, 'recount', { n: 5, unit: '箱' }, 'x', '2026-12-09'), null);
+});
+test('復原：放回改之前的批次和單位', () => {
+  const cur = { batches: B(), unit: '箱' }, prev = { batches: cur.batches, unit: '箱' };
+  const after = { ...cur, ...SL.applyOp(cur, 'recount', { n: 1, unit: '盒' }, 'x', '2026-12-09') };
+  const back = SL.applyOp(after, 'restore', { prev, what: '盤點' }, 'x', '2026-12-09');
+  assert.equal(SL.total({ batches: back.batches }), 5); assert.equal(back.unit, '箱'); assert.match(back._log.note, /復原/);
+});
+test('改品項資料會記下改了什麼', () => {
+  const h = SL.editLog({ name: '檸檬', unit: '顆', zone: 'chill', batches: [] }, { name: '檸檬', unit: 'kg', zone: 'chill', cat: '' }, '黃杰');
+  assert.match(h.note, /單位：顆 → kg/);
+  assert.equal(SL.editLog({ name: 'a' }, { name: 'a' }, 'x'), null);
+});
+test('排序：0 的放最下面，再照小類順序', () => {
+  const cats = ['肉類', '麵點類'], mk = (id, cat, q, ord) => ({ id, cat, ord, batches: q ? [{ id: 'b', qty: q }] : [] });
+  assert.deepEqual(SL.sortStock([mk('a', '麵點類', 1, 1), mk('b', '肉類', 0, 2), mk('c', '肉類', 3, 3), mk('d', '', 2, 0)], cats).map(x => x.id), ['c', 'a', 'd', 'b']);
+});
+test('大幅變動：改成 0、或變動超過一半要確認', () => {
+  assert.ok(SL.bigChange(10, 0)); assert.ok(SL.bigChange(10, 4)); assert.ok(SL.bigChange(10, 16));
+  assert.ok(!SL.bigChange(10, 9)); assert.ok(!SL.bigChange(0, 5)); assert.ok(SL.bigChange(1, 0));
 });

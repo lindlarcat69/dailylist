@@ -109,7 +109,11 @@ const SK = { site: '', zone: '', q: '', kind: '' };
 const SEND = { to: [], names: {}, date: '', due: '', text: '' };
 let MEMBERS = null, SENT = [], unsubSent = null;
 const params = new URLSearchParams(location.search);
-function toast(t, bad) { const el = $('#toast'); el.textContent = t; el.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => el.className = '', 2600); }
+function toast(t, bad, undo) {
+  const el = $('#toast'); el.textContent = t; el.className = 'on' + (bad ? ' bad' : '') + (undo ? ' undo' : '');
+  if (undo) { const b = document.createElement('button'); b.textContent = '復原'; b.onclick = async () => { el.className = ''; await undo(); }; el.appendChild(b); }
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.className = '', undo ? 6000 : 2600);
+}
 
 function showLogin(msg) {
   $('#app').innerHTML = `
@@ -193,8 +197,10 @@ const SITES_ALL = ['林口', '崇光', '青山', '成功', '蘆洲', '新埔'];
 const stkSites = () => me.role === 'admin' ? [...new Set([me.site || '林口', ...SITES_ALL])] : mySites();
 const mdS = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
 const mdhm = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+let CATCFG = null, unsubCat = null;
 function watchStock() {
   if (unsubStk) { unsubStk(); unsubStk = null; }
+  if (!unsubCat) unsubCat = onSnapshot(doc(db, 'meta', 'stockcats'), d => { CATCFG = d.exists() ? d.data() : null; if (PAGE === 'stock') render(); }, () => {});
   const col = collection(db, 'stock'), plain = d => ({ id: d.id, ...d.data() });
   const done = list => { STK = list; autoPlans(list); if (PAGE === 'stock') render(); };
   if (me.role === 'admin') { unsubStk = onSnapshot(col, s => done(s.docs.map(plain)), () => {}); return; }
@@ -212,15 +218,30 @@ function autoPlans(list) {
   }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && STK) autoPlans(STK); });
+/** 改庫存都走這裡：同一個交易裡順便寫一筆異動紀錄（stocklog，留 14 天） */
 async function stockOp(id, op, a, quiet) {
   try {
     await runTransaction(db, async tx => {
       const ref = doc(db, 'stock', id), cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      const up = SL.applyOp(cur.data(), op, a, me.name || '', d2s(today())); if (up) tx.update(ref, up);
+      const c = cur.data(), up = SL.applyOp(c, op, a, me.name || '', d2s(today())); if (!up) return;
+      const { _log, ...rest } = up;
+      tx.update(ref, c.hist ? { ...rest, hist: deleteField() } : rest);
+      if (_log) tx.set(doc(collection(db, 'stocklog')), { ..._log, item: id, site: c.site || '', name: c.name || '', unit: rest.unit != null ? rest.unit : (c.unit || '') });
     });
     return true;
   } catch (e) { if (!quiet) toast('沒存到：' + (e.code || e.message), true); return false; }
 }
+/** 改完跳「復原」：放回改之前的批次、單位、預扣 */
+const snap = it => ({ batches: JSON.parse(JSON.stringify(it.batches || [])), unit: it.unit || '', plans: JSON.parse(JSON.stringify(it.plans || [])) });
+function undoToast(msg, it, prev, what) { toast(msg, false, async () => { if (await stockOp(it.id, 'restore', { prev, what })) toast('復原了'); }); }
+/* 🔒 預設鎖住：要改庫存先按「開始盤點」，10 分鐘沒動作自動鎖回去（手滑點到不會改） */
+const LOCK = { until: 0 };
+const unlocked = () => Date.now() < LOCK.until;
+const touchLock = () => { if (unlocked()) LOCK.until = Date.now() + 10 * 60 * 1000; };
+function needUnlock() { if (unlocked()) { touchLock(); return false; } toast('🔒 先按上面的「開始盤點」才能改'); const b = $('#lkGo'); if (b) { b.classList.add('pulse'); setTimeout(() => b.classList.remove('pulse'), 900); } return true; }
+setInterval(() => { if (LOCK.until && !unlocked()) { LOCK.until = 0; if (PAGE === 'stock') { render(); toast('🔒 10 分鐘沒動作，鎖回去了'); } } }, 20000);
+/** 大幅變動（改成 0、或變超過一半）多問一次 */
+const sureBig = (it, to) => !SL.bigChange(SL.total(it), to) || confirm(`${it.name} 要從 ${SL.total(it)} 改成 ${to}${it.unit || ''}？\n變動比較大，確定嗎？`);
 function renderStock() {
   if (!SK.site || !stkSites().includes(SK.site)) SK.site = me.site || stkSites()[0];
   // 🥬 食材／🧽 資材：營養師平常看食材、總務看資材，按「顯示全部」可以切換
@@ -230,7 +251,12 @@ function renderStock() {
   if (!ZS.some(z => z[0] === SK.zone)) SK.zone = ZS[0][0];
   const all = (STK || []).filter(x => !x.deleted && x.site === SK.site && SL.kindOf(x) === SK.kind);
   const q = SK.q.trim().toLowerCase(), td = d2s(today());
-  const list = all.filter(x => x.zone === SK.zone && (!q || [x.name, x.spec].join(' ').toLowerCase().includes(q))).sort((a, b) => (a.ord || 0) - (b.ord || 0));
+  // 小類：複選篩選（記在這支手機），沒了（0）的放最下面
+  const cats = SL.catsOf(CATCFG, SK.zone), zoneItems = all.filter(x => x.zone === SK.zone);
+  const hasNone = zoneItems.some(x => !cats.includes(x.cat || '')), allCats = [...cats, ...(hasNone ? ['未分類'] : [])];
+  const selKey = 'stkCat|' + SK.zone; let sel = null; try { sel = JSON.parse(localStorage.getItem(selKey) || 'null'); } catch (e) {}
+  const picked = c => !sel || sel.includes(c), catOf = x => cats.includes(x.cat || '') ? x.cat : '未分類';
+  const list = SL.sortStock(zoneItems.filter(x => (!cats.length || picked(catOf(x))) && (!q || [x.name, x.spec, x.cat].join(' ').toLowerCase().includes(q))), cats);
   const warnN = all.filter(x => { const w = SL.expWarn(x, td); return w && w.left <= 7; }).length;
   $('#app').innerHTML = `
     <header><div><div class="date">${mdw(today())}</div><div class="hello">${SK.kind === 'supply' ? '🧽' : '📦'} ${esc(SK.site)}${SK.kind === 'supply' ? '資材' : '食材'}${warnN ? `<small class="late" style="font-size:.85rem;margin-left:8px">⚠ ${warnN} 項快到期</small>` : ''}</div></div>
@@ -239,7 +265,9 @@ function renderStock() {
     ${stkSites().length > 1 ? `<div class="chips">${stkSites().map(x => `<button data-site="${x}" class="${x === SK.site ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
     ${showAll ? `<nav class="seg"><button data-kind="food" class="${SK.kind === 'food' ? 'on' : ''}">🥬 食材</button><button data-kind="supply" class="${SK.kind === 'supply' ? 'on' : ''}">🧽 資材</button></nav>` : ''}
     <nav class="seg zones">${ZS.map(([z, l]) => `<button data-z="${z}" class="${SK.zone === z ? 'on' : ''} z-${z}">${l} <small>${all.filter(x => x.zone === z).length}</small></button>`).join('')}</nav>
+    ${cats.length ? `<div class="chips cats"><button id="ctAll" class="${!sel || sel.length === allCats.length ? 'on' : ''}">全選</button>${allCats.map(c => `<button data-ct="${esc(c)}" class="${picked(c) ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>` : ''}
     <input class="srch" id="skQ" placeholder="🔍 找品項" value="${esc(SK.q)}">
+    <div class="lockbar ${unlocked() ? 'on' : ''}">${unlocked() ? '🔓 盤點中（10 分鐘沒動作會自動鎖回）' : '🔒 只能看，要改先按'}<button class="ghost sm" id="lkGo">${unlocked() ? '鎖住' : '🔓 開始盤點'}</button></div>
     ${STK === null ? '<p class="muted pad">讀取中…</p>' : list.length ? list.map(stkRow).join('') : `<p class="muted pad">${q ? '找不到' : '這裡還沒有品項'}</p>`}
     <button class="pri big" id="skNew">＋ 新增品項</button>
     <p class="muted pad foot">「－」會先扣最早進貨的那批・點數字可以直接改・點品名看每一批和效期${mine.length > 1 ? '' : `<br><button class="ghost sm" id="skAll">${showAll ? `只看${mine[0] === 'supply' ? '資材' : '食材'}` : '顯示全部（食材和資材）'}</button>`}</p>`;
@@ -254,18 +282,31 @@ function renderStock() {
   sq.addEventListener('compositionstart', () => { comp = true; });
   sq.addEventListener('compositionend', () => { comp = false; clearTimeout(SK.t); SK.t = setTimeout(go, 60); });
   sq.oninput = e => { if (comp || e.isComposing) return; clearTimeout(SK.t); SK.t = setTimeout(go, 200); };
+  $('#lkGo').onclick = () => { LOCK.until = unlocked() ? 0 : Date.now() + 10 * 60 * 1000; render(); };
+  const saveSel = v => { if (v && v.length === allCats.length) v = null; localStorage.setItem(selKey, JSON.stringify(v)); render(); };
+  const ca = $('#ctAll'); if (ca) ca.onclick = () => saveSel(null);
+  document.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { const c = b.dataset.ct, cur = sel ? sel.slice() : allCats.slice();
+    const i = cur.indexOf(c); i < 0 ? cur.push(c) : cur.splice(i, 1); saveSel(cur.length ? cur : null); });
   document.querySelectorAll('[data-sd]').forEach(b => b.onclick = async () => { const it = STK.find(x => x.id === b.dataset.id);
-    if (+b.dataset.sd < 0 && SL.total(it) <= 0) return toast('已經是 0 了');
-    if (navigator.vibrate) navigator.vibrate(12); await stockOp(it.id, 'adjust', { delta: +b.dataset.sd }); });
+    if (needUnlock()) return;
+    const d = +b.dataset.sd, t = SL.total(it); if (d < 0 && t <= 0) return toast('已經是 0 了');
+    if (!sureBig(it, Math.max(0, t + d))) return;
+    const prev = snap(it); if (navigator.vibrate) navigator.vibrate(12);
+    if (await stockOp(it.id, 'adjust', { delta: d })) undoToast(`${it.name} ${d > 0 ? '+1' : '−1'}`, it, prev, '加減'); });
   document.querySelectorAll('[data-sq]').forEach(b => b.onclick = () => { const it = STK.find(x => x.id === b.dataset.sq);
+    if (needUnlock()) return;
     const v = prompt(`${it.name} 現在有多少${it.unit || ''}？（盤點）`, SL.total(it)); if (v === null || v.trim() === '' || isNaN(+v)) return;
-    stockOp(it.id, 'set', { n: +v }).then(ok => ok && toast(`${it.name} 改成 ${+v}${it.unit || ''}`)); });
+    if (+v < 0) return toast('數量不能是負的', true);
+    if (!sureBig(it, +v)) return;
+    const prev = snap(it); stockOp(it.id, 'set', { n: +v }).then(ok => ok && undoToast(`${it.name} 改成 ${+v}${it.unit || ''}`, it, prev, '盤點')); });
   document.querySelectorAll('[data-so]').forEach(b => b.onclick = () => stockSheet(STK.find(x => x.id === b.dataset.so)));
-  $('#skNew').onclick = stockNew;
+  $('#skNew').onclick = () => { if (!needUnlock()) stockNew(); };
 }
+const CAT_COL = ['#C0504D', '#E08A2E', '#C9A227', '#6A9B3E', '#2E8B7A', '#3A78B5', '#6C5BB5', '#B0559A', '#8A6E4B', '#7A7A7A'];
+const catColor = it => { const i = SL.catsOf(CATCFG, it.zone).indexOf(it.cat || ''); return i < 0 ? '#999' : CAT_COL[i % CAT_COL.length]; };
 function stkRow(it) {
   const t = SL.total(it), w = SL.expWarn(it, d2s(today()));
-  return `<div class="row stk z-${it.zone}"><div class="tx" data-so="${it.id}"><span class="nm"><b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
+  return `<div class="row stk z-${it.zone} ${t <= 0 ? 'zero' : ''}"><div class="tx" data-so="${it.id}"><span class="nm">${it.cat ? `<i class="ctag" style="--c:${catColor(it)}">${esc(it.cat)}</i>` : ''}<b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
       ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit || '')}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}
       ${(pl => pl ? `<small style="color:${pl.after < 0 ? '#B23A1C' : '#3A5A8C'}">⏳ ${mdS(pl.first.date)} 預計 -${pl.first.qty}${esc(it.unit || '')}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</small>` : '')(SL.planLine(it))}</div>
     <button class="qb" data-sd="-1" data-id="${it.id}">－</button><button class="qn ${t <= 0 ? 'zero' : ''}" data-sq="${it.id}">${t}<small>${esc(it.unit || '')}</small></button><button class="qb" data-sd="1" data-id="${it.id}">＋</button></div>`;
@@ -274,8 +315,10 @@ function stockSheet(it) {
   if (!it) return;
   const m = $('#sheet'), td = d2s(today());
   const bs = (it.batches || []).slice().sort((a, b) => (a.in || '').localeCompare(b.in || ''));
-  m.innerHTML = `<div class="sheet-in">
-    <h3 style="margin:4px 0 0">${esc(it.name)} <small class="muted">${esc(it.spec || '')}</small></h3>
+  const locked = !unlocked();
+  m.innerHTML = `<div class="sheet-in ${locked ? 'locked' : ''}">
+    <h3 style="margin:4px 0 0">${it.cat ? `<i class="ctag" style="--c:${catColor(it)}">${esc(it.cat)}</i>` : ''}${esc(it.name)} <small class="muted">${esc(it.spec || '')}</small></h3>
+    ${locked ? `<div class="lockbar">🔒 只能看，要改先按<button class="ghost sm unl" id="shUnl">🔓 開始盤點</button></div>` : ''}
     <div style="font-size:1.6rem;font-weight:800">${SL.total(it)} <small style="font-size:1rem">${esc(it.unit || '')}</small></div>
     <div class="muted" style="font-size:.85rem">每一批（用掉時先扣最上面的）</div>
     ${bs.length ? bs.map(b => { const l = b.exp ? SL.daysLeft(b.exp, td) : null;
@@ -295,18 +338,26 @@ function stockSheet(it) {
     <div class="form3"><label>哪一天<input id="spD" type="date" value="${d2s(new Date(today().getTime() + 864e5))}" min="${td}"></label><label>扣多少<input id="spQ" type="number" inputmode="decimal" placeholder="1"></label><label>原因<input id="spN" placeholder="可不填"></label></div>
     <button class="pri big" id="spGo">＋ 預計扣除</button>
     ${(it.plog || []).length ? `<p class="muted" style="font-size:.8rem">已自動扣過：${it.plog.slice(0, 5).map(l => `${mdS(l.date)} -${l.took}${esc(it.unit || '')}${l.note ? ' ' + esc(l.note) : ''}`).join('・')}</p>` : ''}
-    ${(it.hist || []).length ? `<details style="margin-top:10px"><summary class="muted" style="font-size:.85rem">📜 異動紀錄（${it.hist.length}）</summary>${it.hist.map(h => `<p class="muted" style="font-size:.8rem;margin:4px 0">${mdhm(h.at)}・${esc(h.by || '')}・${esc(h.what)}${h.note ? '・' + esc(h.note) : ''}${h.from === h.to ? '' : `（${h.from} → ${h.to}）`}</p>`).join('')}</details>` : ''}
+    <details id="shLog" style="margin-top:10px"><summary class="muted" style="font-size:.85rem">📜 異動紀錄（最近 14 天，誰在什麼時候改了什麼）</summary><div id="shLogB"><p class="muted">讀取中…</p></div></details>
     <button class="item muted" id="siX" style="margin-top:6px">關閉</button></div>`;
   m.classList.add('on');
   m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
   $('#siX').onclick = () => m.classList.remove('on');
+  const su = $('#shUnl'); if (su) su.onclick = () => { LOCK.until = Date.now() + 10 * 60 * 1000; render(); stockSheet(STK.find(x => x.id === it.id) || it); };
+  $('#shLog').ontoggle = async () => { if (!$('#shLog').open || $('#shLog').dataset.ok) return; $('#shLog').dataset.ok = '1';
+    try { const qs = await getDocs(query(collection(db, 'stocklog'), where('item', '==', it.id), where('site', '==', it.site)));
+      const ls = qs.docs.map(d => d.data()).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+      $('#shLogB').innerHTML = ls.length ? ls.map(h => `<p class="muted" style="font-size:.8rem;margin:4px 0">${mdhm(h.at)}・${esc(h.by || '')}・${esc(h.what)}${h.note ? '・' + esc(h.note) : ''}${h.from === h.to ? '' : `（${h.from} → ${h.to}${esc(h.unit || '')}）`}</p>`).join('') : '<p class="muted">最近 14 天沒有異動</p>';
+    } catch (e) { $('#shLogB').innerHTML = `<p class="muted">讀不到：${esc(e.code || e.message)}</p>`; } };
   m.querySelectorAll('[data-used]').forEach(b => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定？'; return; }
-    if (await stockOp(it.id, 'used', { bid: b.dataset.used })) { toast('那批清掉了'); m.classList.remove('on'); } });
+    const prev = snap(it); if (await stockOp(it.id, 'used', { bid: b.dataset.used })) { undoToast('那批清掉了', it, prev, '整批用完'); m.classList.remove('on'); } });
   m.querySelectorAll('[data-unplan]').forEach(b => b.onclick = async () => { if (await stockOp(it.id, 'unplan', { pid: b.dataset.unplan })) { toast('取消了'); m.classList.remove('on'); } });
   $('#spGo').onclick = async () => {
     const q = +$('#spQ').value, d = $('#spD').value; if (!d) return toast('請選哪一天', true); if (!(q > 0)) return toast('請填要扣多少', true);
     if (d < td) return toast('不能選過去的日子', true);
+    const after = SL.planLine({ ...it, plans: [...(it.plans || []), { id: 'x', date: d, qty: q }] }).after;
+    if (after < 0 && !confirm(`${it.name} 現在 ${SL.total(it)}${it.unit || ''}，全部預扣加起來會不夠 ${-after}${it.unit || ''}。\n還是要加這筆預扣嗎？（到時候會提醒大家）`)) return;
     if (await stockOp(it.id, 'plan', { p: { date: d, qty: q, note: $('#spN').value.trim() } })) { toast(`${mdS(d)} 會自動扣 ${q}${it.unit || ''}`); m.classList.remove('on'); if (d === td) stockOp(it.id, 'applyPlans', {}, true); }
   };
   $('#rcGo').onclick = async () => {
@@ -314,20 +365,23 @@ function stockSheet(it) {
     if (raw === '' || !(n >= 0)) return toast('請填現在有多少', true);
     if (n === SL.total(it) && u === (it.unit || '')) return toast('數量和單位都沒變');
     if (u !== (it.unit || '') && n === SL.total(it) && !confirmUnit()) return;
-    if (await stockOp(it.id, 'recount', { n, unit: u })) { toast(`改好了：${n}${u}`); m.classList.remove('on'); }
+    if (n < 0) return toast('數量不能是負的', true);
+    if (!sureBig(it, n)) return;
+    const prev = snap(it); if (await stockOp(it.id, 'recount', { n, unit: u })) { undoToast(`改好了：${n}${u}`, it, prev, '盤點'); m.classList.remove('on'); }
   };
   // 只換單位、數量沒動時提醒一下（例如 2 箱 → 改成盒，數量通常也要跟著改）
   function confirmUnit() { const b = $('#rcGo'); if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = '數量沒改，確定只換單位？再按一次'; return false; }
   $('#siGo').onclick = async () => {
     const q = +$('#siQ').value; if (!(q > 0)) return toast('請填數量', true);
     const inD = $('#siI').value || td, exp = $('#siE').value || '';
-    if (await stockOp(it.id, 'add', { b: { in: inD, qty: q, exp } })) { toast(`進貨 ${q}${it.unit || ''}`); m.classList.remove('on'); }
+    const prev = snap(it); if (await stockOp(it.id, 'add', { b: { in: inD, qty: q, exp } })) { undoToast(`進貨 ${q}${it.unit || ''}`, it, prev, '進貨'); m.classList.remove('on'); }
   };
 }
 function stockNew() {
   const m = $('#sheet'), z = [...SL.ZONES, ...SL.ZONES_SUPPLY].find(x => x[0] === SK.zone)[1];
   m.innerHTML = `<div class="sheet-in"><h3 style="margin:4px 0">新增到「${esc(SK.site)}・${z}」</h3>
     <label class="fl">品名<input id="snN" placeholder="例如：凍番茄"></label>
+    ${SL.catsOf(CATCFG, SK.zone).length ? `<label class="fl">小類（必填）<select id="snC"><option value="">請選…</option>${SL.catsOf(CATCFG, SK.zone).map(c => `<option>${esc(c)}</option>`).join('')}</select></label>` : ''}
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>規格（可不填）<input id="snS" placeholder="1kg/包"></label><label>單位<input id="snU" placeholder="包、箱、kg"></label></div>
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>現在數量<input id="snQ" type="number" inputmode="decimal" placeholder="3"></label><label>效期（可不填）<input id="snE" type="date"></label></div>
     <div id="snDup"></div>
@@ -343,11 +397,15 @@ function stockNew() {
       const g = $('#dupGo'); if (g) g.onclick = () => { if (SL.kindOf(d) !== SK.kind) SK.kind = SL.kindOf(d); SK.zone = d.zone; render(); stockSheet(d); };
       return;
     }
+    const cat = $('#snC') ? $('#snC').value : ''; if ($('#snC') && !cat) return toast('請選小類', true);
     const q = +$('#snQ').value || 0, exp = $('#snE').value || '', now = new Date().toISOString();
+    if (q < 0) return toast('數量不能是負的', true);
     const ords = (STK || []).filter(x => x.site === SK.site && x.zone === SK.zone).map(x => x.ord || 0);
     try {
-      await addDoc(collection(db, 'stock'), { name: n, spec: $('#snS').value.trim(), unit: $('#snU').value.trim(), zone: SK.zone, site: SK.site,
+      const unit = $('#snU').value.trim();
+      const r = await addDoc(collection(db, 'stock'), { name: n, spec: $('#snS').value.trim(), unit, zone: SK.zone, cat, site: SK.site,
         batches: q > 0 ? [{ id: SL.bid(), in: d2s(today()), qty: q, exp }] : [], ord: (ords.length ? Math.max(...ords) : 0) + 1000, created: now, updated: now, deleted: false });
+      setDoc(doc(collection(db, 'stocklog')), { at: now, by: me.name || '', op: 'new', what: '新增品項', from: 0, to: q, note: '', item: r.id, site: SK.site, name: n, unit }).catch(() => {});
       m.classList.remove('on'); toast(`新增了「${n}」`);
     } catch (e) { toast('沒存到：' + (e.code || e.message), true); }
   };

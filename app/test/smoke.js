@@ -15,6 +15,11 @@ module.exports = async function smoke(dir, T) {
     `document.querySelector('.task .chk').click(); 1`, `document.querySelector('.task .tx').click(); 1`,
     `document.querySelector('#bOff').click(); 1`, `closeModal(); 1`,
   ]) { await js(s); await wait(500); }
+  // 白板也打開一次（便籤、庫存），抓語法錯誤
+  T.API['board/notes']({ notes: [], stock: [{ id: 's1', name: '凍番茄', zone: 'frozen', site: '林口', cat: '加工品', batches: [{ id: 'b', qty: 2 }] }], me: { uid: 'me', name: '測試', site: '林口', role: 'admin', sites: [] }, sites: ['林口'] });
+  T.openBoard({ mode: 'stock' }); T.boardWin.webContents.on('console-message', (e, lvl, msg) => { if (lvl >= 3) log('白板錯誤', msg); });
+  await wait(2500); await T.boardWin.webContents.executeJavaScript(`document.querySelector('[data-m=notes]') && 1`).catch(e => log('白板錯誤', e.message));
+  const ok = await T.boardWin.webContents.executeJavaScript(`!!document.querySelector('.sc')`).catch(() => false); if (!ok) log('錯誤', '白板庫存沒畫出來');
   require('fs').writeFileSync(dir + '/smoke.png', (await T.win.capturePage()).toPNG());
   log('完成'); T.quit();
 };

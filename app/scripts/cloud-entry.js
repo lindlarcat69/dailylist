@@ -7,10 +7,16 @@ import {
 import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
   writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath, runTransaction,
-  getAggregateFromServer, count, sum,
+  getAggregateFromServer, count, sum, limit,
 } from 'firebase/firestore';
 import * as SL from './stocklib.js';
 const planTried = new Set();
+/** 寫一筆異動紀錄（tx 有給就跟著同一個交易一起寫） */
+function writeLog(tx, id, it, lg) {
+  if (!lg) return;
+  const ref = doc(collection(db, 'stocklog')), body = { ...lg, item: id, site: it.site || '', name: it.name || '', unit: it.unit || '' };
+  if (tx) tx.set(ref, body); else setDoc(ref, body).catch(e => console.warn('異動紀錄沒寫到：', e));
+}
 
 const CONFIG = {
   apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
@@ -284,25 +290,64 @@ const Cloud = {
   async stockSave(it, id) {
     if (!me) throw new Error('請先登入');
     const now = new Date().toISOString();
-    const body = { name: it.name || '', spec: it.spec || '', unit: it.unit || '', zone: it.zone || 'dry', updated: now };
+    const body = { name: it.name || '', spec: it.spec || '', unit: it.unit || '', zone: it.zone || 'dry', cat: it.cat || '', updated: now };
     if (!id) {
-      const r = await addDoc(collection(db, 'stock'), { ...body, site: it.site || me.site || '林口', batches: it.batches || [], ord: it.ord || Date.now(), created: now, deleted: false });
+      const site = it.site || me.site || '林口', bs = it.batches || [];
+      const r = await addDoc(collection(db, 'stock'), { ...body, site, batches: bs, ord: it.ord || Date.now(), created: now, deleted: false });
+      writeLog(null, r.id, { site, name: body.name, unit: body.unit }, { at: now, by: me.name || '', op: 'new', what: '新增品項', from: 0, to: SL.total({ batches: bs }), note: '' });
       return r.id;
     }
     const ref = doc(db, 'stock', id);
     await runTransaction(db, async tx => { const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      const h = SL.editHist(cur.data(), body, me.name || ''); tx.update(ref, h ? { ...body, hist: h } : body); });
+      const c = cur.data(), lg = SL.editLog(c, body, me.name || '');
+      tx.update(ref, { ...body, hist: deleteField() }); if (lg) writeLog(tx, id, { ...c, ...body }, lg); });
     return id;
   },
-  async stockMove(id, zone, ord) { await updateDoc(doc(db, 'stock', id), { zone, ord }); },
-  /** 改批次（加減、盤點、進貨、用完、回答還有）都走這裡，避免兩個人同時改打架 */
+  async stockMove(id, zone, ord) {
+    const ref = doc(db, 'stock', id);
+    await runTransaction(db, async tx => { const cur = await tx.get(ref); if (!cur.exists()) return; const c = cur.data();
+      tx.update(ref, { zone, ord });
+      if (c.zone !== zone) writeLog(tx, id, c, SL.editLog(c, { zone }, me.name || '')); });
+  },
+  /** 改批次（加減、盤點、進貨、用完、回答還有、復原）都走這裡，避免兩個人同時改打架；同時記一筆異動紀錄 */
   async stockOp(id, op, a) {
     const ref = doc(db, 'stock', id);
     await runTransaction(db, async tx => {
       const cur = await tx.get(ref); if (!cur.exists()) throw new Error('這個品項已經不在了');
-      const up = SL.applyOp(cur.data(), op, a, me.name || '', a.today); if (up) tx.update(ref, up);
+      const c = cur.data(), up = SL.applyOp(c, op, a, me.name || '', a.today); if (!up) return;
+      const { _log, ...rest } = up;
+      tx.update(ref, c.hist ? { ...rest, hist: deleteField() } : rest);
+      if (_log) writeLog(tx, id, { ...c, ...rest }, _log);
     });
   },
+  /** 某個品項最近 14 天的完整異動紀錄（只有點開時才讀，不會一直下載） */
+  async stockLog(id, site) {
+    const qs = await getDocs(query(collection(db, 'stocklog'), where('item', '==', id), where('site', '==', site)));
+    return qs.docs.map(d => d.data()).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  },
+  /** 管理者：刪掉 14 天以前的異動紀錄（一天做一次，每次最多 400 筆） */
+  async pruneStockLog() {
+    if (!me || me.role !== 'admin') return 0;
+    const cut = new Date(Date.now() - SL.LOG_DAYS * 864e5).toISOString();
+    const qs = await getDocs(query(collection(db, 'stocklog'), where('at', '<', cut), limit(400)));
+    if (!qs.size) return 0;
+    const b = writeBatch(db); qs.docs.forEach(d => b.delete(d.ref)); await b.commit(); return qs.size;
+  },
+  /** 管理者：舊版塞在品項裡的紀錄（hist）搬到 stocklog，再從品項拿掉（只做一次） */
+  async migrateStockHist(list) {
+    if (!me || me.role !== 'admin') return 0;
+    const cut = new Date(Date.now() - SL.LOG_DAYS * 864e5).toISOString(); let n = 0;
+    for (const it of list || []) {
+      if (!it.hist) continue;
+      const b = writeBatch(db);
+      for (const h of it.hist) if ((h.at || '') >= cut) b.set(doc(collection(db, 'stocklog')), { ...h, item: it.id, site: it.site, name: it.name || '', unit: it.unit || '' });
+      b.update(doc(db, 'stock', it.id), { hist: deleteField() }); await b.commit(); n++;
+    }
+    return n;
+  },
+  /** 小類設定（每一欄的小類清單） */
+  watchStockCats(cb) { return onSnapshot(doc(db, 'meta', 'stockcats'), d => cb(d.exists() ? d.data() : null), () => cb(null)); },
+  async saveStockCats(zones) { await setDoc(doc(db, 'meta', 'stockcats'), { zones, updated: new Date().toISOString(), by: me.name || '' }); },
   /** 到了預計扣除的日子就自動扣（交易保證只扣一次，誰先看到誰扣） */
   autoPlans(list) {
     const d = new Date(), td = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -313,7 +358,12 @@ const Cloud = {
       Cloud.stockOp(it.id, 'applyPlans', { today: td }).catch(e => console.warn('預計扣除：', e));
     }
   },
-  async stockTrash(id, on) { await updateDoc(doc(db, 'stock', id), on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() }); },
+  async stockTrash(id, on) {
+    const ref = doc(db, 'stock', id);
+    await runTransaction(db, async tx => { const cur = await tx.get(ref); if (!cur.exists()) return; const c = cur.data(), t = SL.total(c);
+      tx.update(ref, on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() });
+      writeLog(tx, id, c, { at: new Date().toISOString(), by: me.name || '', op: on ? 'trash' : 'untrash', what: on ? '丟到垃圾桶' : '從垃圾桶救回來', from: t, to: t, note: '' }); });
+  },
   async stockPurge(id) { await deleteDoc(doc(db, 'stock', id)); },
 
   // ───── 據點便籤（大家共用）─────

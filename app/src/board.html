@@ -197,6 +197,7 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .sc .qv:hover{background:rgba(255,255,255,.5)}
 .sc .qv small{font-size:.72rem;font-weight:600;margin-left:3px;color:rgba(40,30,10,.65)}
 .sc .qv input{width:70px;font-size:1.2rem;font-weight:800;text-align:center;border:2px solid var(--accent);border-radius:8px;outline:none}
+.sc.zero{opacity:.62}
 .sc.zero .qv{color:#B23A1C}
 .sc .sp{font-size:.68rem;font-weight:600;color:#3A5A8C;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .sc .sp.neg{color:#B23A1C}
@@ -241,6 +242,26 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
 .kseg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:700;color:var(--ink,#2b2418)}
 .kall{margin-left:auto;flex:none;border:1px solid rgba(60,45,0,.15);background:rgba(255,255,255,.7);border-radius:8px;padding:3px 10px;font:inherit;font-size:.78rem;cursor:pointer;color:var(--ink3,#7a6e55)}
 .dupw{background:#FFF1DC;border:1px solid #E8B36A;color:#7A4300;border-radius:12px;padding:10px 12px;font-size:.88rem;line-height:1.6;margin-top:4px}
+.lk{flex:none;border:1px solid rgba(60,45,0,.18);background:#F3EEE2;border-radius:10px;padding:5px 12px;font:inherit;font-size:.85rem;font-weight:700;cursor:pointer;color:#6b5d3f}
+.lk.on{background:#DDF2E6;border-color:#8FC9A8;color:#1f6f5a}
+.pulse{animation:pls .9s}
+@keyframes pls{0%,100%{transform:scale(1)}50%{transform:scale(1.1);background:#FFE7A8}}
+.lockb{display:flex;align-items:center;gap:10px;background:#F3EEE2;border-radius:12px;padding:8px 12px;margin:0 30px 8px 0;font-size:.88rem;color:#6b5d3f}
+.lockb .btn{height:32px}
+.pop.locked .sec button, .pop.locked .sec input, .pop.locked .sec select, .pop.locked #seDel, .pop.locked #seGo{pointer-events:none;opacity:.4}
+.pop.locked details.sec summary{pointer-events:auto}
+.ctag{font-style:normal;font-size:.66rem;font-weight:700;color:#fff;background:var(--c);border-radius:6px;padding:1px 5px;margin-right:5px;flex:none;align-self:center}
+.cchips{display:flex;flex-wrap:wrap;gap:4px;padding:6px 10px 2px}
+.cchips button{border:1px solid rgba(60,45,0,.15);background:rgba(255,255,255,.55);border-radius:999px;padding:2px 9px;font:inherit;font-size:.74rem;cursor:pointer;color:var(--ink3,#7a6e55)}
+.cchips button.on{background:#fff;color:var(--ink,#2b2418);font-weight:700;box-shadow:inset 0 -2px 0 var(--c,#1f6f5a)}
+.cchips button[data-call].on{box-shadow:none;background:#2b2418;color:#fff}
+.sure{position:fixed;inset:0;z-index:200;background:rgba(40,30,10,.35);display:grid;place-items:center}
+.sure-in{background:#FFFDF6;border-radius:16px;padding:18px 20px;width:min(420px,90vw);box-shadow:0 12px 40px rgba(0,0,0,.3);line-height:1.6}
+.toast.undo{display:flex;gap:12px;align-items:center;pointer-events:auto}
+.toast button{background:none;border:0;color:#FFD66B;font:inherit;font-weight:700;cursor:pointer}
+body.stklock .sc .sq button{opacity:.3}
+body.stklock .sc .qv{cursor:default}
+.ss .ctag{margin-right:6px}
 </style>
 </head>
 <body>
@@ -285,7 +306,9 @@ const colorOf = n => n.color || catOf(n.cat)[2];
 const md = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth()+1}/${d.getDate()}`; };
 const mdhm = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
 let toastT;
-function toast(t, bad){ const el=$('#toast'); el.textContent=t; el.className='toast on'+(bad?' bad':''); clearTimeout(toastT); toastT=setTimeout(()=>el.className='toast'+(bad?' bad':''), bad?4000:2300); }
+function toast(t, bad, undo){ const el=$('#toast'); el.textContent=t; el.className='toast on'+(bad?' bad':'')+(undo?' undo':'');
+  if (undo){ const b=document.createElement('button'); b.textContent='復原'; b.onclick=async()=>{ el.className='toast'; clearTimeout(toastT); try{ await undo(); toast('復原了'); }catch(err){ toast('沒復原成功：'+err.message, true); } }; el.appendChild(b); }
+  clearTimeout(toastT); toastT=setTimeout(()=>el.className='toast'+(bad?' bad':''), undo?6000:bad?4000:2300); }
 async function rpc(fn, ...args){ const r = await api('board/rpc', { fn, args }); if (!r || r.ok === false) throw new Error((r && r.msg) || '沒有成功'); return r.val; }
 
 let B = { notes: [], me: null, sites: [], fresh: [] };
@@ -317,7 +340,11 @@ function drawTop(){
     if (!ui.kind) setKind(myKinds()[0]);
     const sw = canSwitch() ? `<span class="kseg">${['food','supply'].map(k => `<button data-k="${k}" class="${ui.kind === k ? 'on' : ''}">${KINDN[k]}</button>`).join('')}</span>` : '';
     const all = myKinds().length > 1 ? '' : `<button class="kall" id="kAll">${localStorage.getItem('stkAll') === '1' ? `只看${KINDN[myKinds()[0]].slice(3)}` : '顯示全部'}</button>`;
-    $('#cats').innerHTML = `${sw}<span class="hint" style="margin-left:${sw ? '10px' : '0'}">📦 ${esc(ui.board)} ${KINDN[ui.kind].slice(3)}庫存　・　點「－」會先扣最早進貨的那批　・　點數字可以直接改（盤點）　・　點品項看每一批　・　「⤢ 整頁」可以展開</span>${all}`;
+    const lk = `<button class="lk ${unlocked() ? 'on' : ''}" id="lkGo" title="${unlocked() ? '10 分鐘沒動作會自動鎖回去' : '平常鎖住只能看，手滑點到也不會改'}">${unlocked() ? '🔓 盤點中・按這裡鎖住' : '🔒 只能看・按這裡開始盤點'}</button>`;
+    const cs = isAdmin() ? `<button class="kall" id="catSet" style="margin-left:6px">🏷 小類設定</button>` : '';
+    $('#cats').innerHTML = `${lk}${sw}<span class="hint" style="margin-left:10px">📦 ${esc(ui.board)} ${KINDN[ui.kind].slice(3)}庫存　・　點品項看每一批和異動紀錄　・　「⤢ 整頁」可以展開</span>${all}${cs}`;
+    $('#lkGo').onclick = () => { ui.unlockUntil = unlocked() ? 0 : Date.now() + 10 * 60 * 1000; drawTop(); drawStock(); const it = ui.stkOpen && $('#scrim').classList.contains('on') && (B.stock||[]).find(q => q.id === ui.stkOpen); if (it) openStock(it, true); };
+    const cst = $('#catSet'); if (cst) cst.onclick = openCatSet;
     document.querySelectorAll('#cats [data-k]').forEach(b => b.onclick = () => { setKind(b.dataset.k); drawTop(); redraw(); });
     const ka = $('#kAll'); if (ka) ka.onclick = () => { const on = localStorage.getItem('stkAll') === '1'; localStorage.setItem('stkAll', on ? '0' : '1'); if (on) setKind(myKinds()[0]); drawTop(); redraw(); };
     return; }
@@ -625,6 +652,26 @@ const todayS = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.g
 const tomorrowS = () => { const d = new Date(); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
 const r3 = n => Math.round(n * 1000) / 1000;
 const stkTotal = it => SL.total(it);   // 庫存算法共用 scripts/stocklib.js
+/* 🔒 預設鎖住：要改庫存先按「開始盤點」，10 分鐘沒動作自動鎖回去（手滑點到不會改） */
+const unlocked = () => Date.now() < (ui.unlockUntil || 0);
+const touchLock = () => { if (unlocked()) ui.unlockUntil = Date.now() + 10 * 60 * 1000; };
+function needUnlock(){ if (unlocked()) { touchLock(); return false; } toast('🔒 先按上面的「🔓 開始盤點」才能改'); const b = $('#lkGo'); if (b) { b.classList.add('pulse'); setTimeout(() => b.classList.remove('pulse'), 900); } return true; }
+setInterval(() => { if (ui.unlockUntil && !unlocked()) { ui.unlockUntil = 0; if (ui.mode === 'stock') { drawTop(); drawStock(); const op = $('#pop'); if (ui.stkOpen && op && $('#scrim').classList.contains('on')) { const it = (B.stock||[]).find(q => q.id === ui.stkOpen); if (it) openStock(it, true); } toast('🔒 10 分鐘沒動作，鎖回去了'); } } }, 20000);
+/* 改完跳「復原」：放回改之前的批次、單位、預扣 */
+const snap = it => ({ batches: JSON.parse(JSON.stringify(it.batches || [])), unit: it.unit || '', plans: JSON.parse(JSON.stringify(it.plans || [])) });
+const undoOf = (it, prev, what) => () => rpc('stockOp', it.id, 'restore', { prev, what, today: todayS() });
+/* 大幅變動（改成 0、或一次變超過一半）多問一次 */
+function askSure(msg){ return new Promise(res => { const d = document.createElement('div'); d.className = 'sure';
+  d.innerHTML = `<div class="sure-in"><div>${msg}</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-n>取消</button><button class="btn pri" data-y>確定</button></div></div>`;
+  document.body.appendChild(d); const end = v => { d.remove(); res(v); };
+  d.querySelector('[data-n]').onclick = () => end(false); d.querySelector('[data-y]').onclick = () => end(true); d.onclick = e => { if (e.target === d) end(false); }; d.querySelector('[data-y]').focus(); }); }
+const sureBig = (it, to) => !SL.bigChange(stkTotal(it), to) ? Promise.resolve(true) : askSure(`<b>${esc(it.name)}</b> 要從 <b>${stkTotal(it)}</b> 改成 <b>${to}</b> ${esc(it.unit || '')}？<br><span style="color:var(--ink3)">變動比較大，確定嗎？</span>`);
+/* 小類 */
+const CAT_COL = ['#C0504D', '#E08A2E', '#C9A227', '#6A9B3E', '#2E8B7A', '#3A78B5', '#6C5BB5', '#B0559A', '#8A6E4B', '#7A7A7A'];
+const catsOf = z => SL.catsOf(B.cats, z);
+const catColor = it => { const i = catsOf(it.zone).indexOf(it.cat || ''); return i < 0 ? '#999' : CAT_COL[i % CAT_COL.length]; };
+const catSel = z => { try { return JSON.parse(localStorage.getItem('stkCat|' + z) || 'null'); } catch (e) { return null; } };
+const stkCatOf = it => catsOf(it.zone).includes(it.cat || '') ? it.cat : '未分類';
 const dnum = s => { const [y, m, d] = String(s).split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
 const leftDays = exp => dnum(exp) - dnum(todayS());
 const mdD = s => { const [, m, d] = String(s).split('-'); return m ? `${+m}/${+d}` : ''; };
@@ -632,39 +679,54 @@ function expText(b){ const l = leftDays(b.exp); return l < 0 ? `已過期 ${-l} 
 const planSort = SL.planSort, planLine = SL.planLine;
 const wkD = s => '日一二三四五六'[new Date(s + 'T00:00').getDay()];
 function expWarn(it){ const w = SL.expWarn(it, todayS()); return w && { b: w.b, l: w.left }; }
-function stockList(zone){
-  return (B.stock || []).filter(x => !x.deleted && x.site === ui.board && x.zone === zone && (!ui.q || [x.name, x.spec].join(' ').toLowerCase().includes(ui.q)))
-    .sort((a, b) => (a.ord || 0) - (b.ord || 0));
+function stockList(zone, all){
+  const cats = catsOf(zone), sel = catSel(zone);
+  const l = (B.stock || []).filter(x => !x.deleted && x.site === ui.board && x.zone === zone && (!ui.q || [x.name, x.spec, x.cat].join(' ').toLowerCase().includes(ui.q))
+    && (all || !cats.length || !sel || sel.includes(stkCatOf(x))));
+  return SL.sortStock(l, cats);   // 沒了（0）的放最下面 → 小類順序 → 自己拖的順序
 }
 function stockCard(it){
   const t = stkTotal(it), w = expWarn(it), rot = ((it.id.charCodeAt(1) + it.id.charCodeAt(3)) % 5 - 2) * .5;
   return `<div class="sc ${zoneColor(it.zone)} ${t <= 0 ? 'zero' : ''}" data-id="${it.id}" style="--r:${rot}deg">
     <div class="sct"><b class="sn" title="${esc(it.name)}">${esc(it.name)}</b><span class="tm" title="最後修改">${mdhm(it.updated)}</span></div>
-    <div class="ss">${esc(it.spec || '')}</div>
+    <div class="ss">${it.cat && catsOf(it.zone).length ? `<i class="ctag" style="--c:${catColor(it)}" title="小類">${esc(it.cat)}</i>` : ''}${esc(it.spec || '')}</div>
     ${w ? `<div class="sw ${w.l <= 0 ? 'red' : ''}">⚠ ${mdD(w.b.exp)} ${w.l < 0 ? '已過期' : w.l === 0 ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit||'')}</div>` : '<div class="sw"></div>'}
     <div class="sq"><button data-d="-1" title="用掉 1（先扣最早那批）">－</button><span class="qv" title="點一下直接改數量（盤點）">${t}<small>${esc(it.unit || '')}</small></span><button data-d="1" title="加 1">＋</button></div>
     ${(pl => pl ? `<div class="sp ${pl.after < 0 ? 'neg' : ''}" title="${esc(planSort(it.plans).map(p => `${mdD(p.date)} -${p.qty}${it.unit || ''}${p.note ? ' ' + p.note : ''}`).join('\n'))}">⏳ ${mdD(pl.first.date)} 預計 -${pl.first.qty}${esc(it.unit || '')}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</div>` : '')(planLine(it))}
   </div>`;
 }
 function drawStock(){
+  document.body.classList.toggle('stklock', !unlocked());
   const zs = ui.zone ? ZONES.filter(z => z[0] === ui.zone) : ZONES;
   $('#stk').innerHTML = `<div class="zones ${ui.zone ? 'one' : ''}">${zs.map(([z, l]) => { const list = stockList(z);
-    return `<section class="zone z-${z}" data-zone="${z}"><header><b>${l}</b><span>${list.length} 項</span><button class="za" data-zadd="${z}" title="新增${l}的品項">＋ 新增</button><button class="zx" data-zh="${z}">${ui.zone ? '← 回到三欄' : '⤢ 整頁'}</button></header>
+    const cats = catsOf(z), allList = stockList(z, true), sel = catSel(z), hasNone = allList.some(x => !cats.includes(x.cat || '')), allCats = [...cats, ...(hasNone ? ['未分類'] : [])];
+    const chips = cats.length ? `<div class="cchips"><button data-cz="${z}" data-call="1" class="${!sel ? 'on' : ''}">全選</button>${allCats.map(c => `<button data-cz="${z}" data-ct="${esc(c)}" class="${!sel || sel.includes(c) ? 'on' : ''}" style="--c:${c === '未分類' ? '#999' : CAT_COL[cats.indexOf(c) % CAT_COL.length]}">${esc(c)}</button>`).join('')}</div>` : '';
+    return `<section class="zone z-${z}" data-zone="${z}"><header><b>${l}</b><span>${list.length === allList.length ? list.length : `${list.length}／${allList.length}`} 項</span><button class="za" data-zadd="${z}" title="新增${l}的品項">＋ 新增</button><button class="zx" data-zh="${z}">${ui.zone ? '← 回到三欄' : '⤢ 整頁'}</button></header>${chips}
       <div class="zb" data-zb="${z}">${list.length ? list.map(stockCard).join('') : `<div class="none">${ui.q ? '找不到' : `還沒有${l}的品項<br>按上面「＋ 新增」、在這裡點兩下，或從別欄拖過來`}</div>`}</div></section>`; }).join('')}</div>`;
 }
 $('#stk').addEventListener('click', async e => {
   const zh = e.target.closest('[data-zh]'); if (zh) { ui.zone = ui.zone ? '' : zh.dataset.zh; drawStock(); return; }
-  const za = e.target.closest('[data-zadd]'); if (za) { openStockNew(za.dataset.zadd); return; }
+  const cz = e.target.closest('[data-cz]');
+  if (cz) { const z = cz.dataset.cz, cats = catsOf(z), all = stockList(z, true), allCats = [...cats, ...(all.some(x => !cats.includes(x.cat || '')) ? ['未分類'] : [])];
+    let sel = catSel(z);
+    if (cz.dataset.call) sel = null;
+    else { const c = cz.dataset.ct; sel = sel ? sel.slice() : allCats.slice(); const i = sel.indexOf(c); i < 0 ? sel.push(c) : sel.splice(i, 1); if (!sel.length || sel.length === allCats.length) sel = null; }
+    localStorage.setItem('stkCat|' + z, JSON.stringify(sel)); drawStock(); return; }
+  const za = e.target.closest('[data-zadd]'); if (za) { if (!needUnlock()) openStockNew(za.dataset.zadd); return; }
   const card = e.target.closest('.sc'); if (!card || ui.sdragged) return;
   const it = (B.stock || []).find(x => x.id === card.dataset.id); if (!it) return;
   const d = e.target.closest('[data-d]');
-  if (d) { if (+d.dataset.d < 0 && stkTotal(it) <= 0) return toast('已經是 0 了');
-    try { await rpc('stockOp', it.id, 'adjust', { delta: +d.dataset.d, today: todayS() }); } catch (err) { toast('沒改到：' + err.message, true); } return; }
+  if (d) { if (needUnlock()) return;
+    const dv = +d.dataset.d, t = stkTotal(it); if (dv < 0 && t <= 0) return toast('已經是 0 了');
+    if (!(await sureBig(it, Math.max(0, r3(t + dv))))) return;
+    const prev = snap(it);
+    try { await rpc('stockOp', it.id, 'adjust', { delta: dv, today: todayS() }); toast(`${it.name} ${dv > 0 ? '+1' : '−1'}`, false, undoOf(it, prev, '加減')); } catch (err) { toast('沒改到：' + err.message, true); } return; }
   const qv = e.target.closest('.qv');
-  if (qv) { if (qv.querySelector('input')) return;
+  if (qv) { if (qv.querySelector('input')) return; if (needUnlock()) return;
     qv.innerHTML = `<input type="number" step="any" min="0" value="${stkTotal(it)}">`; const inp = qv.querySelector('input'); inp.focus(); inp.select();
     let done = false; const fin = async ok => { if (done) return; done = true; const v = inp.value;
-      if (ok && v !== '' && +v !== stkTotal(it)) { try { await rpc('stockOp', it.id, 'set', { n: +v, today: todayS() }); toast(`${it.name} 改成 ${+v}${it.unit||''}`); } catch (err) { toast('沒改到：' + err.message, true); } }
+      if (ok && v !== '' && +v < 0) toast('數量不能是負的', true);
+      else if (ok && v !== '' && +v !== stkTotal(it) && await sureBig(it, +v)) { const prev = snap(it); try { await rpc('stockOp', it.id, 'set', { n: +v, today: todayS() }); toast(`${it.name} 改成 ${+v}${it.unit||''}`, false, undoOf(it, prev, '盤點')); } catch (err) { toast('沒改到：' + err.message, true); } }
       drawStock(); };
     inp.onkeydown = ev => { if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); }; inp.onblur = () => fin(true);
     return; }
@@ -673,11 +735,12 @@ $('#stk').addEventListener('click', async e => {
 // 在欄位的空白地方點兩下：新增這一欄的品項
 $('#stk').addEventListener('dblclick', e => {
   if (e.target.closest('.sc, button, header, input')) return;
-  const zb = e.target.closest('[data-zb]'); if (zb) openStockNew(zb.dataset.zb);
+  const zb = e.target.closest('[data-zb]'); if (zb && !needUnlock()) openStockNew(zb.dataset.zb);
 });
 // 拖拉：換欄、換順序、丟垃圾桶
 $('#stk').addEventListener('pointerdown', e => {
   const card = e.target.closest('.sc'); if (!card || e.button !== 0 || e.target.closest('button,input,.qv')) return;
+  if (!unlocked()) return;   // 鎖住時不能拖（點一下還是可以打開看）
   const it = (B.stock || []).find(x => x.id === card.dataset.id); if (!it) return;
   const r = card.getBoundingClientRect(), st = { sx: e.clientX, sy: e.clientY, ox: e.clientX - r.left, oy: e.clientY - r.top, moved: false, fly: null, ph: null };
   ui.sdragged = false;
@@ -720,8 +783,10 @@ function openStock(it, keep){
   ui.stkOpen = it.id;
   const keepVals = keep && $('#siQ') ? { q: $('#siQ').value, i: $('#siI').value, e: $('#siE').value, pd: $('#spD').value, pq: $('#spQ').value, pn: $('#spN').value } : null;
   const bs = (it.batches || []).slice().sort((a, b) => (a.in || '').localeCompare(b.in || ''));
+  const locked = !unlocked();
   pop(`<button class="x">✕</button>
-    <div class="meta"><span>📦 ${esc(it.site)}・${zoneName(it.zone)}</span><span style="margin-left:auto">最後修改 ${mdhm(it.updated)}</span></div>
+    ${locked ? `<div class="lockb">🔒 現在只能看。要進貨、扣除、改資料，先按<button class="btn unl" id="unl">🔓 開始盤點</button></div>` : ''}
+    <div class="meta"><span>📦 ${esc(it.site)}・${zoneName(it.zone)}${it.cat ? `・${esc(it.cat)}` : ''}</span><span style="margin-left:auto">最後修改 ${mdhm(it.updated)}</span></div>
     <h2 style="margin-top:6px">${esc(it.name)} <span style="font-size:1rem;color:var(--ink3);font-weight:500">${esc(it.spec || '')}</span></h2>
     <div style="font-size:1.6rem;font-weight:800">${stkTotal(it)} <span style="font-size:1rem">${esc(it.unit || '')}</span></div>
     <div class="sec"><b>每一批（先進先出：用掉時會先扣最上面那批）</b>
@@ -741,18 +806,26 @@ function openStock(it, keep){
         <label>原因（可不填）<input class="inp" id="spN" placeholder="例如：午餐要用"></label>
         <button class="btn pri" id="spGo" style="height:40px">＋ 預計</button></div>
       ${(it.plog || []).length ? `<div class="plog">已自動扣過：${it.plog.slice(0, 5).map(l => `${mdD(l.date)} -${l.took}${esc(it.unit || '')}${l.note ? ' ' + esc(l.note) : ''}${l.took < l.qty ? `（原本要扣 ${l.qty}，不夠）` : ''}`).join('・')}</div>` : ''}</div>
-    ${(it.hist || []).length ? `<details class="sec hist"><summary><b>📜 異動紀錄</b>（最近 ${it.hist.length} 筆，誰在什麼時候改了什麼）</summary>
-      <table class="pl">${it.hist.map(h => `<tr><td style="white-space:nowrap;color:var(--ink3)">${mdhm(h.at)}</td><td style="white-space:nowrap">${esc(h.by || '')}</td><td>${esc(h.what)}${h.note ? `<span style="color:var(--ink3)">・${esc(h.note)}</span>` : ''}</td><td style="white-space:nowrap;text-align:right;font-weight:700">${h.from === h.to ? '' : `${h.from} → ${h.to}`}</td></tr>`).join('')}</table></details>` : ''}
+    <details class="sec hist" id="hsD"><summary><b>📜 異動紀錄</b>（最近 14 天，誰在什麼時候改了什麼，點開才讀）</summary><div id="hsB" class="meta" style="margin-top:6px">讀取中…</div></details>
     <div class="sec"><b>品項資料</b>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">品名<input class="inp" id="seN" value="${esc(it.name)}"></label><label class="lab" style="margin:0">規格（可不填）<input class="inp" id="seS" value="${esc(it.spec || '')}" placeholder="例如 1kg/包"></label></div>
       <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0">單位（自己打）<input class="inp" id="seU" value="${esc(it.unit || '')}" placeholder="包、箱、kg…"></label><label class="lab" style="margin:0">放在<select class="inp" id="seZ">${ZONES.map(([z, l]) => `<option value="${z}" ${it.zone === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <div class="cols2" style="margin-top:8px"><label class="lab" style="margin:0" id="seCL">小類<select class="inp" id="seC"></select></label><span></span></div>
       <div id="seDup"></div>
-    <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form stkp');
+    <div class="row" style="justify-content:flex-end"><button class="btn red" id="seDel">🗑 丟掉這個品項</button><button class="btn pri" id="seGo">儲存品項資料</button></div></div>`, 'form stkp' + (locked ? ' locked' : ''));
+  const un = $('#unl'); if (un) un.onclick = () => { ui.unlockUntil = Date.now() + 10 * 60 * 1000; drawTop(); drawStock(); openStock(it, true); };
+  catPick('#seC', '#seCL', it.zone, it.cat); $('#seZ').onchange = () => catPick('#seC', '#seCL', $('#seZ').value, $('#seC').value);
+  $('#hsD').ontoggle = async () => { if (!$('#hsD').open || $('#hsD').dataset.ok) return; $('#hsD').dataset.ok = '1';
+    try { const ls = await rpc('stockLog', it.id, it.site);
+      $('#hsB').innerHTML = ls.length ? `<table class="pl">${ls.map(h => `<tr><td style="white-space:nowrap;color:var(--ink3)">${mdhm(h.at)}</td><td style="white-space:nowrap">${esc(h.by || '')}</td><td>${esc(h.what)}${h.note ? `<span style="color:var(--ink3)">・${esc(h.note)}</span>` : ''}</td><td style="white-space:nowrap;text-align:right;font-weight:700">${h.from === h.to ? '' : `${h.from} → ${h.to}`}</td></tr>`).join('')}</table>` : '最近 14 天沒有異動';
+    } catch (err) { $('#hsB').textContent = '讀不到：' + err.message; } };
   if (keepVals) { $('#siQ').value = keepVals.q; $('#siI').value = keepVals.i; $('#siE').value = keepVals.e; $('#spD').value = keepVals.pd; $('#spQ').value = keepVals.pq; $('#spN').value = keepVals.pn; }
   $('#spGo').onclick = async () => {
     const q = +$('#spQ').value, d = $('#spD').value, n = $('#spN').value.trim();
     if (!d) return toast('請選哪一天', true); if (!(q > 0)) return toast('請填要扣多少', true);
     if (d < todayS()) return toast('不能選已經過去的日子', true);
+    const after = planLine({ ...it, plans: [...(it.plans || []), { id: 'x', date: d, qty: q }] }).after;
+    if (after < 0 && !(await askSure(`<b>${esc(it.name)}</b> 現在 ${stkTotal(it)} ${esc(it.unit || '')}，全部預扣加起來會<b style="color:#B23A1C">不夠 ${-after} ${esc(it.unit || '')}</b>。<br>還是要加這筆預扣嗎？到那天不夠的話，會提醒據點的人。`))) return;
     try { await rpc('stockOp', it.id, 'plan', { p: { date: d, qty: q, note: n }, today: todayS() }); $('#spQ').value = ''; $('#spN').value = '';
       toast(`${mdD(d)} 會自動扣 ${q}${it.unit || ''}`); if (d === todayS()) rpc('stockOp', it.id, 'applyPlans', { today: todayS() }).catch(() => {}); }
     catch (err) { toast('沒存到：' + err.message, true); }
@@ -764,17 +837,20 @@ function openStock(it, keep){
     const q = +$('#siQ').value; if (!(q > 0)) return toast('請填進貨數量', true);
     const inD = $('#siI').value || todayS(), exp = $('#siE').value || '';
     if (exp && exp < inD) return toast('效期比進貨日還早，請再確認', true);
-    try { await rpc('stockOp', it.id, 'add', { b: { in: inD, qty: q, exp }, today: todayS() }); $('#siQ').value = ''; $('#siE').value = ''; toast(`進貨 ${q}${it.unit || ''}${exp ? `，效期 ${mdD(exp)}` : ''}`); }
+    if (q > 999 && !(await askSure(`一次進貨 <b>${q}</b> ${esc(it.unit || '')}？數字有點大，確定嗎？`))) return;
+    const prev = snap(it);
+    try { await rpc('stockOp', it.id, 'add', { b: { in: inD, qty: q, exp }, today: todayS() }); $('#siQ').value = ''; $('#siE').value = ''; toast(`進貨 ${q}${it.unit || ''}${exp ? `，效期 ${mdD(exp)}` : ''}`, false, undoOf(it, prev, '進貨')); }
     catch (err) { toast('沒存到：' + err.message, true); }
   };
   document.querySelectorAll('[data-used]').forEach(b => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定？'; return; }
-    try { await rpc('stockOp', it.id, 'used', { bid: b.dataset.used, today: todayS() }); toast('那批已經清掉'); } catch (err) { toast('沒存到：' + err.message, true); }
+    const prev = snap(it); try { await rpc('stockOp', it.id, 'used', { bid: b.dataset.used, today: todayS() }); toast('那批已經清掉', false, undoOf(it, prev, '整批用完')); } catch (err) { toast('沒存到：' + err.message, true); }
   });
   $('#seGo').onclick = async () => {
     const n = $('#seN').value.trim(); if (!n) return toast('品名要寫', true);
     if (dupWarn('#seDup', { site: it.site, name: n, spec: $('#seS').value }, it.id)) return;
-    try { await rpc('stockSave', { name: n, spec: $('#seS').value.trim(), unit: $('#seU').value.trim(), zone: $('#seZ').value }, it.id); toast('已儲存'); } catch (err) { toast('沒存到：' + err.message, true); }
+    const z = $('#seZ').value, c = $('#seC').value; if (catsOf(z).length && !c) return toast('請選小類', true);
+    try { await rpc('stockSave', { name: n, spec: $('#seS').value.trim(), unit: $('#seU').value.trim(), zone: z, cat: catsOf(z).length ? c : '' }, it.id); toast('已儲存'); } catch (err) { toast('沒存到：' + err.message, true); }
   };
   $('#seDel').onclick = async () => {
     const b = $('#seDel'); if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '確定丟掉？'; return; }
@@ -797,28 +873,52 @@ function dupWarn(sel, x, exceptId){
   };
   return true;
 }
+/* 小類下拉：這一欄有小類清單才出現（必填） */
+function catPick(sel, wrap, zone, cur){
+  const cats = catsOf(zone), el = $(sel), w = $(wrap); if (!el) return;
+  w.style.display = cats.length ? '' : 'none';
+  el.innerHTML = `<option value="">請選…</option>` + cats.map(c => `<option ${c === cur ? 'selected' : ''}>${esc(c)}</option>`).join('');
+}
+/* 🏷 小類設定（管理者）：每一欄的小類，用頓號或逗號隔開；清空就是這一欄不用小類 */
+function openCatSet(){
+  const all = [...ZK.food, ...ZK.supply];
+  pop(`<button class="x">✕</button><h2 style="font-size:1.2rem">🏷 小類設定</h2>
+    <div class="meta" style="margin:4px 0 10px">每一欄可以有自己的小類，用「、」隔開，順序就是排列的順序。<b>清空就是這一欄不用小類</b>。有小類的欄位，新增品項時一定要選。</div>
+    ${all.map(([z, l]) => `<label class="lab">${l}<input class="inp" data-cs="${z}" value="${esc(catsOf(z).join('、'))}" placeholder="例如：肉類、麵點類、其他（不用就空白）"></label>`).join('')}
+    <div class="meta">改名或拿掉的小類，原本屬於它的品項會變成「未分類」，到時候再點開品項改就好。</div>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="csX">取消</button><button class="btn pri" id="csGo">儲存</button></div>`, 'form');
+  $('#csX').onclick = closePop;
+  $('#csGo').onclick = async () => {
+    const zones = {}; document.querySelectorAll('[data-cs]').forEach(i => { zones[i.dataset.cs] = [...new Set(i.value.split(/[、,，\s]+/).map(x => x.trim()).filter(Boolean))]; });
+    try { await rpc('saveStockCats', zones); B.cats = { zones }; closePop(); redraw(); toast('小類存好了，大家的白板會一起更新'); } catch (err) { toast('沒存到：' + err.message, true); }
+  };
+}
 function openStockNew(zone0){
   zone0 = zone0 || ui.zone || ZONES[0][0];
   pop(`<button class="x">✕</button><h2 style="font-size:1.2rem">新增品項到「📦 ${esc(ui.board)}・${zoneName(zone0)}」</h2>
     <div class="cols2"><label class="lab">品名<input class="inp" id="snN" placeholder="例如：凍番茄"></label><label class="lab">規格（可不填）<input class="inp" id="snS" placeholder="例如：1kg/包"></label></div>
     <div class="cols2"><label class="lab">現在數量<input class="inp" id="snQ" type="number" step="any" min="0" placeholder="例如 3"></label><label class="lab">單位（自己打）<input class="inp" id="snU" placeholder="包、箱、kg…"></label></div>
     <div class="cols2"><label class="lab">放在<select class="inp" id="snZ">${ZONES.map(([z, l]) => `<option value="${z}" ${zone0 === z ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="lab">效期（可不填）<input class="inp" id="snE" type="date"></label></div>
+    <div class="cols2"><label class="lab" id="snCL">小類（必填）<select class="inp" id="snC"></select></label><span></span></div>
     <div id="snDup"></div>
     <div class="row" style="justify-content:flex-end"><button class="btn" id="snX">取消</button><button class="btn pri" id="snGo">新增</button></div>`, 'form');
   setTimeout(() => $('#snN').focus(), 100);
   $('#snX').onclick = closePop;
+  catPick('#snC', '#snCL', zone0, ''); $('#snZ').onchange = () => catPick('#snC', '#snCL', $('#snZ').value, $('#snC').value);
   ['snN', 'snS'].forEach(id => $('#' + id).addEventListener('input', () => { $('#snDup').innerHTML = ''; }));
   // 打完按 Enter 跳到下一格，最後一格按 Enter 就新增
-  const order = ['snN', 'snS', 'snQ', 'snU', 'snZ', 'snE'];
+  const order = ['snN', 'snS', 'snQ', 'snU', 'snZ', 'snE', 'snC'];
   order.forEach((id, i) => $('#' + id).addEventListener('keydown', ev => { if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); i < order.length - 1 ? $('#' + order[i + 1]).focus() : $('#snGo').click(); }));
   $('#snGo').onclick = async () => {
     const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
     if (dupWarn('#snDup', { site: ui.board, name: n, spec: $('#snS').value }, null)) return;
-    const q = +$('#snQ').value || 0, exp = $('#snE').value || '', zone = $('#snZ').value;
+    const q = +$('#snQ').value || 0, exp = $('#snE').value || '', zone = $('#snZ').value, cat = catsOf(zone).length ? $('#snC').value : '';
+    if (catsOf(zone).length && !cat) return toast('請選小類', true);
+    if (q < 0) return toast('數量不能是負的', true);
     const ords = (B.stock || []).filter(x => x.site === ui.board && x.zone === zone).map(x => x.ord || 0);
     const batches = q > 0 ? [{ id: Math.random().toString(36).slice(2, 9), in: todayS(), qty: q, exp }] : [];
     const b = $('#snGo'); b.disabled = true;
-    try { await rpc('stockSave', { name: n, spec: $('#snS').value.trim(), unit: $('#snU').value.trim(), zone, site: ui.board, batches, ord: (ords.length ? Math.max(...ords) : 0) + 1000 }); closePop(); toast(`新增了「${n}」`); }
+    try { await rpc('stockSave', { name: n, spec: $('#snS').value.trim(), unit: $('#snU').value.trim(), zone, cat, site: ui.board, batches, ord: (ords.length ? Math.max(...ords) : 0) + 1000 }); closePop(); toast(`新增了「${n}」`); }
     catch (err) { toast('沒存到：' + err.message, true); b.disabled = false; }
   };
 }
@@ -934,9 +1034,9 @@ $('#add').onclick = () => ui.mode === 'stock' ? openStockNew() : openEditor({ sc
 let lastSig = '';
 function apply(x){
   // 資料跟上次一模一樣就不重畫（清單那邊常常整包重送）
-  const sig = JSON.stringify([x.notes, x.stock, x.me, x.sites, x.fresh]);
+  const sig = JSON.stringify([x.notes, x.stock, x.me, x.sites, x.fresh, x.cats]);
   if (sig === lastSig && !x.prefill) return; lastSig = sig;
-  B = { notes: x.notes || [], stock: x.stock || [], me: x.me, sites: x.sites || [], fresh: x.fresh || [] };
+  B = { notes: x.notes || [], stock: x.stock || [], me: x.me, sites: x.sites || [], fresh: x.fresh || [], cats: x.cats || null };
   // 雲端位置更新後，清掉本機暫存
   for (const n of B.notes) { const p = POS[n.id]; if (p && n.x != null && Math.abs(n.x - p.x) < 1 && Math.abs(n.y - p.y) < 1) delete POS[n.id]; }
   $('#wait').style.display = B.me ? 'none' : 'grid';

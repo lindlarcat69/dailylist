@@ -1096,6 +1096,15 @@ function stockCheck() {
         site: it.site, note: '', remind: '', due: '', action: false });
     }
   }
+  // 預計扣除到了那天卻不夠扣 → 告訴據點的人（每一筆只說一次）
+  for (const it of BOARD.stock || []) {
+    if (it.deleted || !mine.has(it.site) || !SL.kindsFor(me).includes(SL.kindOf(it))) continue;
+    for (const l of it.plog || []) {
+      if (!(l.took < l.qty) || l.date < d2s(addDays(today(), -2))) continue;
+      const key = `short|${it.id}|${l.at}`; if (D.stkShown[key]) continue; D.stkShown[key] = ds;
+      infoCard('⚠ 預計扣除不夠', `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`, `${it.site}・${mdS(l.date)} 原本要扣 ${l.qty}${it.unit || ''}，只扣到 ${l.took}，不夠 ${+(l.qty - l.took).toFixed(3)}${it.unit || ''}，記得進貨或盤點`);
+    }
+  }
   // 別人已經回答了 → 這台的卡片拿掉
   let gone = false;
   for (const k of [...ALARMS.keys()]) if (k.startsWith('stk|') && !valid.has(k)) { ALARMS.delete(k); gone = true; }
@@ -1317,7 +1326,7 @@ const API = {
     send({ kind: 'refresh' }); return { ok: true };
   },
   'board/open'(b) { openBoard(b.prefill); return { ok: true }; },
-  'board/notes'(b) { BOARD = { notes: b.notes || [], stock: b.stock || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [] }; boardSend({ kind: 'notes', ...BOARD }); stockCheck(); return { ok: true }; },
+  'board/notes'(b) { BOARD = { notes: b.notes || [], stock: b.stock || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [], cats: b.cats || null }; boardSend({ kind: 'notes', ...BOARD }); stockCheck(); return { ok: true }; },
   'board/init'() { const p = boardPrefill; boardPrefill = null; return { ...BOARD, prefill: p }; },
   'board/rpc'(b) {
     if (!win || win.isDestroyed()) return { ok: false, msg: '清單沒有開' };

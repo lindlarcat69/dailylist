@@ -79,6 +79,20 @@ service cloud.firestore {
       allow create, update: if isMember() && request.resource.data.owner == request.auth.uid && id.matches(request.auth.uid + '_.*');
     }
 
+    // 庫存異動紀錄：誰在什麼時候改了什麼（留 14 天，管理者的電腦每天清掉舊的）
+    match /stocklog/{id} {
+      allow read: if isMember() && canSee(resource.data.site);
+      allow create: if isMember() && canSee(request.resource.data.site) && request.resource.data.by is string;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // 庫存小類設定：大家都能讀，只有管理者能改
+    match /meta/stockcats {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+
     // 每台電腦／手機的狀態（版本、最後上線、錯誤訊息）：本人寫，管理者看、可以清除錯誤
     match /health/{uid} {
       allow read: if isMember() && (uid == request.auth.uid || isAdmin());

@@ -22,19 +22,29 @@ function startNotesWatch(){
 }
 function pushBoard(){
   const m = window.Cloud && Cloud.current(); if (!m) return;
-  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', job:m.job||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh] });
+  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', job:m.job||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh], cats: STKCAT });
 }
 // 庫存表：聽雲端，交給主程式（提醒到期）和白板
 let STK = [];
+let STKCAT = null, unsubCat = null;
 function startStockWatch(){
   if (!(window.Cloud && Cloud.current())) return;
+  if (!unsubCat) unsubCat = Cloud.watchStockCats(c => { STKCAT = c; pushBoard(); });
   Cloud.watchStock(list => {
     STK = list; STKOK = true;
     Cloud.autoPlans(list);
     const cut = Date.now() - 30*864e5;
     for (const it of list) if (it.deleted && it.deletedAt && new Date(it.deletedAt).getTime() < cut) Cloud.stockPurge(it.id).catch(()=>{});
     pushBoard();
+    stockHousekeep(list);
   }, err => console.warn('庫存：', err));
+}
+/* 管理者一天一次：舊版塞在品項裡的紀錄搬出去（只做一次）、刪掉 14 天以前的異動紀錄 */
+async function stockHousekeep(list){
+  const c = Cloud.current(); if (!c || c.role !== 'admin') return;
+  const td = todayStr(); if (localStorage.getItem('stkHK') === td) return; localStorage.setItem('stkHK', td);
+  try { const n = await Cloud.migrateStockHist(list); if (n) console.log('紀錄搬家：', n); } catch(e){ console.warn('紀錄搬家：', e); }
+  try { let k = 0, n; do { n = await Cloud.pruneStockLog(); k += n; } while (n === 400 && k < 4000); if (k) console.log('刪掉舊紀錄：', k); } catch(e){ console.warn('刪舊紀錄：', e); }
 }
 setInterval(() => { if (window.Cloud && Cloud.current() && STK.length) Cloud.autoPlans(STK); }, 10*60*1000);
 function openBoard(prefill){
@@ -45,7 +55,7 @@ function openBoard(prefill){
   api('/api/board/open', { prefill: prefill||null });
 }
 // 白板視窗要做的雲端動作，由這裡（已登入）代為執行
-const RPC_OK = ['saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash','noteImgPut','noteImgGet','noteImgCopy','noteImgDel'];
+const RPC_OK = ['stockLog','saveStockCats','saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash','noteImgPut','noteImgGet','noteImgCopy','noteImgDel'];
 async function doRpc(e){
   let res;
   try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }

@@ -75,7 +75,7 @@ export function planLine(it) {
 }
 
 /* ── 所有改庫存的動作都走這一份（電腦、白板、手機共用），順便記下異動紀錄 ── */
-const OP_NAME = { recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除' };
+const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除' };
 export const HIST_MAX = 40;
 export function pushHist(hist, e) { return [e, ...(hist || [])].slice(0, HIST_MAX); }
 /**
@@ -97,6 +97,10 @@ export function applyOp(cur, op, a, who, today) {
     if (u != null && u !== (cur.unit || '')) { out.unit = u; note = `單位：${cur.unit || '（空）'} → ${u || '（空）'}`; }
     if (!out.batches && out.unit == null) return null;
   }
+  else if (op === 'restore') {   // 按「復原」：放回改之前的樣子
+    const p = a.prev || {}; if (p.batches) out.batches = p.batches; if ('unit' in p) out.unit = p.unit || ''; if (p.plans) out.plans = p.plans; if (p.plog) out.plog = p.plog;
+    note = a.what ? `復原「${a.what}」` : '';
+  }
   else if (op === 'adjust') out.batches = adjust(bs, a.delta, today);
   else if (op === 'set') out.batches = setTotal(bs, a.n, today);
   else if (op === 'add') { out.batches = addBatch(bs, a.b); note = a.b.exp ? `效期 ${a.b.exp}` : ''; }
@@ -105,17 +109,33 @@ export function applyOp(cur, op, a, who, today) {
   else if (op === 'editBatch') out.batches = bs.map(b => b.id === a.bid ? { ...b, ...a.patch, qty: Math.max(0, +a.patch.qty || 0) } : b).filter(b => b.qty > 0);
   else throw new Error('不認得的動作：' + op);
   const after = out.batches ? total({ batches: out.batches }) : before;
-  out.hist = pushHist(cur.hist, { at: now, by: who || '', op, what: OP_NAME[op] || op, from: before, to: after, note });
+  // 異動紀錄另外存（stocklog），不再塞在品項裡，打開庫存才不會連紀錄一起下載
+  out._log = { at: now, by: who || '', op, what: OP_NAME[op] || op, from: before, to: after, note };
   return out;
 }
-/** 改品項資料（品名、單位、放哪一欄）的紀錄 */
-export function editHist(cur, body, who) {
-  const L = { name: '品名', spec: '規格', unit: '單位', zone: '放在' }, ch = [];
-  for (const k of Object.keys(L)) if ((cur[k] || '') !== (body[k] || '')) ch.push(`${L[k]}：${cur[k] || '（空）'} → ${body[k] || '（空）'}`);
+/** 改品項資料（品名、規格、單位、放哪一欄、小類）的紀錄；沒改什麼就回傳 null */
+export function editLog(cur, body, who) {
+  const L = { name: '品名', spec: '規格', unit: '單位', zone: '放在', cat: '小類' }, ch = [];
+  const zn = z => ([...ZONES, ...ZONES_SUPPLY].find(x => x[0] === z) || [z, z])[1];
+  for (const k of Object.keys(L)) { if (!(k in body)) continue; const a = cur[k] || '', b = body[k] || '';
+    if (a !== b) ch.push(`${L[k]}：${(k === 'zone' ? zn(a) : a) || '（空）'} → ${(k === 'zone' ? zn(b) : b) || '（空）'}`); }
   if (!ch.length) return null;
   const t = total(cur);
-  return pushHist(cur.hist, { at: new Date().toISOString(), by: who || '', op: 'edit', what: '改品項資料', from: t, to: t, note: ch.join('、') });
+  return { at: new Date().toISOString(), by: who || '', op: 'edit', what: '改品項資料', from: t, to: t, note: ch.join('、') };
 }
+/** 紀錄留多久（天） */
+export const LOG_DAYS = 14;
+
+/* ── 小類：每一欄可以有自己的小類清單（管理者在白板設定） ── */
+export const DEFAULT_CATS = { frozen: ['麵點類', '加工品', '肉類', '生鮮海鮮', '冷凍青菜', '果汁', '冷凍水果', '醬料', '素料', '其他'] };
+export const catsOf = (cfg, zone) => ((cfg && cfg.zones) || DEFAULT_CATS)[zone] || [];
+/** 庫存排序：沒有了（0）的放最下面 → 依小類清單的順序 → 自己拖的順序 */
+export function sortStock(list, cats) {
+  const ci = it => { const i = (cats || []).indexOf(it.cat || ''); return i < 0 ? 999 : i; };
+  return list.slice().sort((a, b) => ((total(a) <= 0) - (total(b) <= 0)) || (ci(a) - ci(b)) || ((a.ord || 0) - (b.ord || 0)));
+}
+/** 大幅變動：改成 0，或一次變動超過一半 → 要多問一次 */
+export const bigChange = (from, to) => from > 0 && (to <= 0 || Math.abs(to - from) > from * 0.5);
 
 /* ── 重複品項：同一個據點、同樣品名、同樣規格（不分大小寫、全半形、空白）就算重複 ── */
 export const normKey = v => String(v || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
