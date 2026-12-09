@@ -290,7 +290,8 @@ const Cloud = {
   async stockSave(it, id) {
     if (!me) throw new Error('請先登入');
     const now = new Date().toISOString();
-    const body = { name: it.name || '', spec: it.spec || '', unit: it.unit || '', zone: it.zone || 'dry', cat: it.cat || '', updated: now };
+    const cats = Array.isArray(it.cats) ? it.cats : (it.cat ? [it.cat] : []);
+    const body = { name: it.name || '', spec: it.spec || '', unit: it.unit || '', zone: it.zone || 'dry', cats, cat: cats[0] || '', updated: now };
     if (!id) {
       const site = it.site || me.site || '林口', bs = it.batches || [];
       const r = await addDoc(collection(db, 'stock'), { ...body, site, batches: bs, ord: it.ord || Date.now(), created: now, deleted: false });

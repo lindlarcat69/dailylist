@@ -264,10 +264,9 @@ function renderStock() {
   const q = SK.q.trim().toLowerCase(), td = d2s(today());
   // 小類：複選篩選（記在這支手機），沒了（0）的放最下面
   const cats = SL.catsOf(CATCFG, SK.zone), zoneItems = all.filter(x => x.zone === SK.zone);
-  const hasNone = zoneItems.some(x => !cats.includes(x.cat || '')), allCats = [...cats, ...(hasNone ? ['未分類'] : [])];
+  const hasNone = zoneItems.some(x => !SL.itemCats(x).some(c => cats.includes(c))), allCats = [...cats, ...(hasNone ? ['未分類'] : [])];
   const selKey = 'stkCat|' + SK.zone; let sel = null; try { sel = JSON.parse(localStorage.getItem(selKey) || 'null'); } catch (e) {}
-  const picked = c => !sel || sel.includes(c), catOf = x => cats.includes(x.cat || '') ? x.cat : '未分類';
-  const list = SL.sortStock(zoneItems.filter(x => (!cats.length || picked(catOf(x))) && (!q || [x.name, x.spec, x.cat].join(' ').toLowerCase().includes(q))), cats);
+  const list = SL.sortStock(zoneItems.filter(x => (!cats.length || SL.catHit(x, cats, sel)) && (!q || [x.name, x.spec, ...SL.itemCats(x)].join(' ').toLowerCase().includes(q))), cats);
   const warnN = all.filter(x => { const w = SL.expWarn(x, td); return w && w.left <= 7; }).length;
   $('#app').innerHTML = `
     <header><div><div class="date">${mdw(today())}</div><div class="hello">${SK.kind === 'supply' ? '🧽' : '📦'} ${esc(SK.site)}${SK.kind === 'supply' ? '資材' : '食材'}${warnN ? `<small class="late" style="font-size:.85rem;margin-left:8px">⚠ ${warnN} 項快到期</small>` : ''}</div></div>
@@ -316,10 +315,11 @@ function renderStock() {
   $('#skNew').onclick = () => { if (!needUnlock()) stockNew(); };
 }
 const CAT_COL = ['#C0504D', '#E08A2E', '#C9A227', '#6A9B3E', '#2E8B7A', '#3A78B5', '#6C5BB5', '#B0559A', '#8A6E4B', '#7A7A7A'];
-const catColor = it => { const i = SL.catsOf(CATCFG, it.zone).indexOf(it.cat || ''); return i < 0 ? '#999' : CAT_COL[i % CAT_COL.length]; };
+const colOfCat = (z, c) => { const i = SL.catsOf(CATCFG, z).indexOf(c); return i < 0 ? '#999' : CAT_COL[i % CAT_COL.length]; };
+const catTags = it => SL.itemCats(it).filter(c => SL.catsOf(CATCFG, it.zone).includes(c)).map(c => `<i class="ctag" style="--c:${colOfCat(it.zone, c)}">${esc(c)}</i>`).join('');
 function stkRow(it) {
   const t = SL.total(it), w = SL.expWarn(it, d2s(today()));
-  return `<div class="row stk z-${it.zone} ${t <= 0 ? 'zero' : ''}"><div class="tx" data-so="${it.id}"><span class="nm">${it.cat ? `<i class="ctag" style="--c:${catColor(it)}">${esc(it.cat)}</i>` : ''}<b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
+  return `<div class="row stk z-${it.zone} ${t <= 0 ? 'zero' : ''}"><div class="tx" data-so="${it.id}"><span class="nm">${catTags(it)}<b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
       ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${w.b.qty}${esc(it.unit || '')}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}
       ${(pl => pl ? `<small style="color:${pl.after < 0 ? '#B23A1C' : '#3A5A8C'}">⏳ ${mdS(pl.first.date)} 預計 -${pl.first.qty}${esc(it.unit || '')}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</small>` : '')(SL.planLine(it))}</div>
     <button class="qb" data-sd="-1" data-id="${it.id}">－</button><button class="qn ${t <= 0 ? 'zero' : ''}" data-sq="${it.id}">${t}<small>${esc(it.unit || '')}</small></button><button class="qb" data-sd="1" data-id="${it.id}">＋</button></div>`;
@@ -330,7 +330,7 @@ function stockSheet(it) {
   const bs = (it.batches || []).slice().sort((a, b) => (a.in || '').localeCompare(b.in || ''));
   const locked = !unlocked();
   m.innerHTML = `<div class="sheet-in ${locked ? 'locked' : ''}">
-    <h3 style="margin:4px 0 0">${it.cat ? `<i class="ctag" style="--c:${catColor(it)}">${esc(it.cat)}</i>` : ''}${esc(it.name)} <small class="muted">${esc(it.spec || '')}</small></h3>
+    <h3 style="margin:4px 0 0">${catTags(it)}${esc(it.name)} <small class="muted">${esc(it.spec || '')}</small></h3>
     ${locked ? `<div class="lockbar">🔒 只能看，要改先按<button class="ghost sm unl" id="shUnl">🔓 開始盤點</button></div>` : ''}
     <div style="font-size:1.6rem;font-weight:800">${SL.total(it)} <small style="font-size:1rem">${esc(it.unit || '')}</small></div>
     <div class="muted" style="font-size:.85rem">每一批（用掉時先扣最上面的）</div>
@@ -394,13 +394,14 @@ function stockNew() {
   const m = $('#sheet'), z = [...SL.ZONES, ...SL.ZONES_SUPPLY].find(x => x[0] === SK.zone)[1];
   m.innerHTML = `<div class="sheet-in"><h3 style="margin:4px 0">新增到「${esc(SK.site)}・${z}」</h3>
     <label class="fl">品名<input id="snN" placeholder="例如：凍番茄"></label>
-    ${SL.catsOf(CATCFG, SK.zone).length ? `<label class="fl">小類（必填）<select id="snC"><option value="">請選…</option>${SL.catsOf(CATCFG, SK.zone).map(c => `<option>${esc(c)}</option>`).join('')}</select></label>` : ''}
+    ${SL.catsOf(CATCFG, SK.zone).length ? `<div class="fl">小類（必填，可以選好幾個）<div class="pcats" id="snC">${SL.catsOf(CATCFG, SK.zone).map(c => `<button type="button" data-pc="${esc(c)}" style="--c:${colOfCat(SK.zone, c)}">${esc(c)}</button>`).join('')}</div></div>` : ''}
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>規格（可不填）<input id="snS" placeholder="1kg/包"></label><label>單位<input id="snU" placeholder="包、箱、kg"></label></div>
     <div class="form3" style="grid-template-columns:1fr 1fr"><label>現在數量<input id="snQ" type="number" inputmode="decimal" placeholder="3"></label><label>效期（可不填）<input id="snE" type="date"></label></div>
     <div id="snDup"></div>
     <button class="pri big" id="snGo">新增</button><button class="item muted" id="snX">取消</button></div>`;
   m.classList.add('on'); m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
   $('#snX').onclick = () => m.classList.remove('on');
+  document.querySelectorAll('#snC [data-pc]').forEach(b => b.onclick = () => b.classList.toggle('on'));
   $('#snGo').onclick = async () => {
     const n = $('#snN').value.trim(); if (!n) return toast('品名要寫', true);
     const d = SL.findDup(STK, { site: SK.site, name: n, spec: $('#snS').value }, null);
@@ -410,13 +411,13 @@ function stockNew() {
       const g = $('#dupGo'); if (g) g.onclick = () => { if (SL.kindOf(d) !== SK.kind) SK.kind = SL.kindOf(d); SK.zone = d.zone; render(); stockSheet(d); };
       return;
     }
-    const cat = $('#snC') ? $('#snC').value : ''; if ($('#snC') && !cat) return toast('請選小類', true);
+    const cats = $('#snC') ? [...document.querySelectorAll('#snC [data-pc].on')].map(b => b.dataset.pc) : []; if ($('#snC') && !cats.length) return toast('請至少選一個小類', true);
     const q = +$('#snQ').value || 0, exp = $('#snE').value || '', now = new Date().toISOString();
     if (q < 0) return toast('數量不能是負的', true);
     const ords = (STK || []).filter(x => x.site === SK.site && x.zone === SK.zone).map(x => x.ord || 0);
     try {
       const unit = $('#snU').value.trim();
-      const r = await addDoc(collection(db, 'stock'), { name: n, spec: $('#snS').value.trim(), unit, zone: SK.zone, cat, site: SK.site,
+      const r = await addDoc(collection(db, 'stock'), { name: n, spec: $('#snS').value.trim(), unit, zone: SK.zone, cats, cat: cats[0] || '', site: SK.site,
         batches: q > 0 ? [{ id: SL.bid(), in: d2s(today()), qty: q, exp }] : [], ord: (ords.length ? Math.max(...ords) : 0) + 1000, created: now, updated: now, deleted: false });
       setDoc(doc(collection(db, 'stocklog')), { at: now, by: me.name || '', op: 'new', what: '新增品項', from: 0, to: q, note: '', item: r.id, site: SK.site, name: n, unit }).catch(() => {});
       m.classList.remove('on'); toast(`新增了「${n}」`);

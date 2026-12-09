@@ -82,3 +82,12 @@ test('大幅變動：改成 0、或變動超過一半要確認', () => {
   assert.ok(SL.bigChange(10, 0)); assert.ok(SL.bigChange(10, 4)); assert.ok(SL.bigChange(10, 16));
   assert.ok(!SL.bigChange(10, 9)); assert.ok(!SL.bigChange(0, 5)); assert.ok(SL.bigChange(1, 0));
 });
+
+test('一個品項可以有好幾個小類，點哪一個都找得到', () => {
+  const cats = ['加工品', '海鮮加工品', '肉類'], it = { cats: ['海鮮加工品', '加工品'] };
+  assert.ok(SL.catHit(it, cats, ['加工品'])); assert.ok(SL.catHit(it, cats, ['海鮮加工品'])); assert.ok(!SL.catHit(it, cats, ['肉類']));
+  assert.ok(SL.catHit({ cat: '肉類' }, cats, ['肉類']));            // 舊資料只有一個 cat
+  assert.ok(SL.catHit({}, cats, ['未分類'])); assert.ok(!SL.catHit({}, cats, ['肉類']));
+  assert.deepEqual(SL.sortStock([{ id: 'a', cats: ['肉類'], batches: [{ qty: 1 }] }, { id: 'b', cats: ['肉類', '加工品'], batches: [{ qty: 1 }] }], cats).map(x => x.id), ['b', 'a']);
+  assert.match(SL.editLog({ name: 'x', cat: '加工品' }, { name: 'x', cats: ['加工品', '海鮮加工品'] }, 'y').note, /小類：加工品 → 加工品、海鮮加工品/);
+});

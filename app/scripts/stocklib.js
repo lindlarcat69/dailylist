@@ -115,7 +115,8 @@ export function applyOp(cur, op, a, who, today) {
 }
 /** 改品項資料（品名、規格、單位、放哪一欄、小類）的紀錄；沒改什麼就回傳 null */
 export function editLog(cur, body, who) {
-  const L = { name: '品名', spec: '規格', unit: '單位', zone: '放在', cat: '小類' }, ch = [];
+  const L = { name: '品名', spec: '規格', unit: '單位', zone: '放在', cats: '小類' }, ch = [];
+  cur = { ...cur, cats: itemCats(cur).join('、') }; if ('cats' in body) body = { ...body, cats: (body.cats || []).join('、') };
   const zn = z => ([...ZONES, ...ZONES_SUPPLY].find(x => x[0] === z) || [z, z])[1];
   for (const k of Object.keys(L)) { if (!(k in body)) continue; const a = cur[k] || '', b = body[k] || '';
     if (a !== b) ch.push(`${L[k]}：${(k === 'zone' ? zn(a) : a) || '（空）'} → ${(k === 'zone' ? zn(b) : b) || '（空）'}`); }
@@ -129,9 +130,17 @@ export const LOG_DAYS = 14;
 /* ── 小類：每一欄可以有自己的小類清單（管理者在白板設定） ── */
 export const DEFAULT_CATS = { frozen: ['麵點類', '加工品', '肉類', '生鮮海鮮', '冷凍青菜', '果汁', '冷凍水果', '醬料', '素料', '其他'] };
 export const catsOf = (cfg, zone) => ((cfg && cfg.zones) || DEFAULT_CATS)[zone] || [];
+/** 一個品項可以有好幾個小類（例如甜不辣：海鮮加工品＋加工品）；舊資料只有 cat 一個 */
+export const itemCats = it => (it && Array.isArray(it.cats) && it.cats.length) ? it.cats : (it && it.cat ? [it.cat] : []);
+/** 篩選：品項的小類只要有一個被選到就顯示；都不在清單裡的算「未分類」 */
+export function catHit(it, cats, sel) {
+  if (!sel) return true;
+  const mine = itemCats(it).filter(c => (cats || []).includes(c));
+  return mine.length ? mine.some(c => sel.includes(c)) : sel.includes('未分類');
+}
 /** 庫存排序：沒有了（0）的放最下面 → 依小類清單的順序 → 自己拖的順序 */
 export function sortStock(list, cats) {
-  const ci = it => { const i = (cats || []).indexOf(it.cat || ''); return i < 0 ? 999 : i; };
+  const ci = it => { const is = itemCats(it).map(c => (cats || []).indexOf(c)).filter(i => i >= 0); return is.length ? Math.min(...is) : 999; };
   return list.slice().sort((a, b) => ((total(a) <= 0) - (total(b) <= 0)) || (ci(a) - ci(b)) || ((a.ord || 0) - (b.ord || 0)));
 }
 /** 大幅變動：改成 0，或一次變動超過一半 → 要多問一次 */
