@@ -110,6 +110,7 @@ input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
   transform:translateX(105%);transition:transform .35s var(--ease);display:flex;flex-direction:column}
 .drawer.on{transform:none}
 .dh{display:flex;align-items:center;padding:16px 18px 10px;gap:8px}.dh b{font-size:1.08rem;flex:1}
+.dh .dsel{margin-left:0;flex:none;white-space:nowrap;width:auto;height:30px;font-size:.78rem;padding:0 10px}
 .dh button{width:32px;height:32px;border-radius:10px;font-size:1.1rem}.dh button:hover{background:rgba(60,45,0,.08)}
 .dl{flex:1;overflow-y:auto;padding:4px 18px 18px;display:flex;flex-direction:column;gap:10px}
 .dday{font-size:.78rem;color:var(--ink3);font-weight:700;margin-top:6px}
@@ -266,6 +267,16 @@ body.stklock .sc .qv{cursor:default}
 .pcats button{border:1.5px solid rgba(60,45,0,.18);background:#fff;border-radius:999px;padding:5px 12px;font:inherit;font-size:.85rem;cursor:pointer;color:var(--ink2,#5a4d33)}
 .pcats button.on{background:var(--c);border-color:var(--c);color:#fff;font-weight:700}
 .ss .ctag+.ctag{margin-left:-2px}
+.dsel{margin-left:auto;margin-right:6px;border:1px solid rgba(60,45,0,.18);background:#fff;border-radius:8px;padding:3px 10px;font:inherit;font-size:.78rem;cursor:pointer}
+.dbar{display:none;gap:8px;padding:8px 12px;border-top:1px solid rgba(60,45,0,.12)}
+.drawer.selecting .dbar{display:flex}
+.drawer.selecting .dfoot{display:none}
+.dbar button{flex:1;border:1px solid rgba(60,45,0,.18);background:#fff;border-radius:10px;height:34px;font:inherit;font-size:.85rem;cursor:pointer}
+.dbar button.red{background:#B23A1C;border-color:#B23A1C;color:#fff;font-weight:700}
+.dbar button:disabled{opacity:.4;cursor:default}
+.drawer.selecting .mini{cursor:pointer}
+.mini.picked{outline:3px solid #B23A1C;outline-offset:2px}
+.mini.picked::after{content:'✓';position:absolute;top:4px;right:8px;width:20px;height:20px;border-radius:50%;background:#B23A1C;color:#fff;font-size:.8rem;font-weight:800;display:grid;place-items:center}
 </style>
 </head>
 <body>
@@ -287,8 +298,9 @@ body.stklock .sc .qv{cursor:default}
   <span class="cnt" id="binN" style="display:none"></span><span class="lab">垃圾桶</span>
 </div>
 <aside class="drawer" id="drawer">
-  <div class="dh"><b>🗑 垃圾桶</b><button id="dx" title="關閉">✕</button></div>
+  <div class="dh"><b>🗑 垃圾桶</b><button id="dsel" class="dsel" title="選幾個永久刪除（只有管理者）">☑ 選取刪除</button><button id="dx" title="關閉">✕</button></div>
   <div class="dl" id="dl"></div>
+  <div class="dbar" id="dbar"><button id="dall">全選</button><button id="dgo" class="red">永久刪除（0）</button></div>
   <div class="dfoot">新丟的在上面。滑鼠移上去看誰丟的、什麼時候丟的。<br>想救回來：<b>直接拖回白板</b>就好。放 30 天後會自動清掉。</div>
 </aside>
 <div class="tip" id="tip"></div>
@@ -586,7 +598,7 @@ async function crumple(el, n){
 const trashed = () => (ui.mode === 'stock' ? (B.stock||[]).filter(n => n.deleted && n.site === ui.board && SL.kindOf(n) === ui.kind) : B.notes.filter(n => n.deleted && n.scope === ui.board)).sort((a,b) => (b.deletedAt||'') > (a.deletedAt||'') ? 1 : -1);
 function drawBin(){ const c = trashed().length; $('#binN').style.display = c ? 'grid' : 'none'; $('#binN').textContent = c; }
 $('#bin').onclick = () => { $('#drawer').classList.add('on'); drawDrawer(); };
-$('#dx').onclick = () => $('#drawer').classList.remove('on');
+$('#dx').onclick = () => { $('#drawer').classList.remove('on'); ui.dsel = null; };
 function drawDrawer(){
   const list = trashed(); let last = '', h = '';
   const today = new Date().toDateString(), yd = new Date(Date.now() - 864e5).toDateString();
@@ -594,16 +606,33 @@ function drawDrawer(){
     const d = new Date(n.deletedAt), ds = d.toDateString(), lab = ds === today ? '今天' : ds === yd ? '昨天' : `${d.getMonth()+1}/${d.getDate()}`;
     if (lab !== last) { h += `<div class="dday">${lab}</div>`; last = lab; }
     const left = Math.max(0, 30 - Math.floor((Date.now() - d.getTime()) / 864e5));
-    h += `<div class="mini ${ui.mode==='stock'?zoneColor(n.zone):colorOf(n)}" data-id="${n.id}" style="--r:${((n.id.charCodeAt(2)||0) % 5) - 2}deg" data-tip="${esc(n.deletedByName||'有人')} 丟的・${mdhm(n.deletedAt)}<br>還剩 ${left} 天會自動清掉"><div class="tt">${esc(ui.mode==='stock'?`${n.name}（${stkTotal(n)}${n.unit||''}）`:n.title)}</div><div class="w">${esc(n.deletedByName||'')} ${mdhm(n.deletedAt)}</div></div>`;
+    h += `<div class="mini ${ui.mode==='stock'?zoneColor(n.zone):colorOf(n)} ${ui.dsel && ui.dsel.has(n.id) ? 'picked' : ''}" data-id="${n.id}" style="--r:${((n.id.charCodeAt(2)||0) % 5) - 2}deg" data-tip="${esc(n.deletedByName||'有人')} 丟的・${mdhm(n.deletedAt)}<br>還剩 ${left} 天會自動清掉"><div class="tt">${esc(ui.mode==='stock'?`${n.name}（${stkTotal(n)}${n.unit||''}）`:n.title)}</div><div class="w">${esc(n.deletedByName||'')} ${mdhm(n.deletedAt)}</div></div>`;
   }
   $('#dl').innerHTML = h || '<div style="text-align:center;color:var(--ink3);padding:40px 0">垃圾桶是空的</div>';
   $('#dl').querySelectorAll('.mini').forEach(bindMini);
+  // ☑ 選取刪除（管理者）：點一下選／取消，下面按「永久刪除」
+  $('#dsel').style.display = isAdmin() && list.length ? '' : 'none';
+  $('#drawer').classList.toggle('selecting', !!ui.dsel);
+  $('#dsel').textContent = ui.dsel ? '取消選取' : '☑ 選取刪除';
+  $('#dgo').textContent = `永久刪除（${ui.dsel ? ui.dsel.size : 0}）`; $('#dgo').disabled = !ui.dsel || !ui.dsel.size;
 }
+$('#dsel').onclick = () => { ui.dsel = ui.dsel ? null : new Set(); drawDrawer(); };
+$('#dall').onclick = () => { const ids = trashed().map(n => n.id); ui.dsel = ui.dsel && ui.dsel.size === ids.length ? new Set() : new Set(ids); drawDrawer(); };
+$('#dgo').onclick = async () => {
+  const ids = [...(ui.dsel || [])]; if (!ids.length) return;
+  const all = trashed(), names = ids.map(id => { const n = all.find(x => x.id === id); return n ? (ui.mode === 'stock' ? n.name : (n.title || '').split('\n')[0]) : ''; }).filter(Boolean);
+  if (!(await askSure(`永久刪除這 <b>${ids.length}</b> 個？<br><span style="color:var(--ink3)">${names.slice(0, 6).map(esc).join('、')}${names.length > 6 ? ` 等 ${names.length} 個` : ''}</span><br><b style="color:#B23A1C">刪了就救不回來</b>${ui.mode === 'stock' ? '（異動紀錄會留一筆「永久刪除」）' : '（便籤裡的圖片也會一起刪掉）'}。`))) return;
+  let ok = 0; $('#dgo').disabled = true;
+  for (const id of ids) { try { await rpc(ui.mode === 'stock' ? 'stockPurgeLog' : 'purgeNoteFull', id); ok++; ui.dsel.delete(id); } catch (err) { toast('有些沒刪掉：' + err.message, true); break; } }
+  if (ok) toast(`永久刪除了 ${ok} 個`);
+  if (ui.dsel && !ui.dsel.size) ui.dsel = null; drawDrawer();
+};
 const tip = $('#tip');
 function bindMini(el){
   el.addEventListener('pointerenter', () => { if (ui.mini) return; tip.innerHTML = el.dataset.tip; const r = el.getBoundingClientRect(); tip.style.left = Math.max(8, r.left - 270) + 'px'; tip.style.top = r.top + 'px'; tip.classList.add('on'); });
   el.addEventListener('pointerleave', () => tip.classList.remove('on'));
-  el.addEventListener('pointerdown', e => { ui.mini = { el, sx: e.clientX, sy: e.clientY, moved: false, r: el.getBoundingClientRect() }; e.preventDefault();
+  el.addEventListener('pointerdown', e => { if (ui.dsel) { e.preventDefault(); const id = el.dataset.id; ui.dsel.has(id) ? ui.dsel.delete(id) : ui.dsel.add(id); drawDrawer(); return; }
+    ui.mini = { el, sx: e.clientX, sy: e.clientY, moved: false, r: el.getBoundingClientRect() }; e.preventDefault();
     const mv = ev => move(ev), up = ev => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); end(ev); };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up); });
   const move = e => {

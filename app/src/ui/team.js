@@ -55,7 +55,7 @@ function openBoard(prefill){
   api('/api/board/open', { prefill: prefill||null });
 }
 // 白板視窗要做的雲端動作，由這裡（已登入）代為執行
-const RPC_OK = ['stockLog','saveStockCats','saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash','noteImgPut','noteImgGet','noteImgCopy','noteImgDel'];
+const RPC_OK = ['purgeNoteFull','stockPurgeLog','stockLog','saveStockCats','saveNote','confirmNote','trashNote','moveNote','readNote','stockSave','stockMove','stockOp','stockTrash','noteImgPut','noteImgGet','noteImgCopy','noteImgDel'];
 async function doRpc(e){
   let res;
   try { if (!RPC_OK.includes(e.fn) || !Cloud.current()) throw new Error('請先在清單登入'); res = { ok:true, val: await Cloud[e.fn](...e.args) }; }

@@ -428,6 +428,18 @@ const Cloud = {
   /** 只移動位置（不算修改，不留紀錄） */
   async moveNote(id, x, y, rot) { await updateDoc(doc(db, 'notes', id), { x: Math.round(x), y: Math.round(y), rot: rot || 0, z: Date.now() }); },
   async purgeNote(id) { await deleteDoc(doc(db, 'notes', id)); },
+  /** 垃圾桶裡按「永久刪除」：便籤連圖片一起刪 */
+  async purgeNoteFull(id) {
+    const d = await getDoc(doc(db, 'notes', id)); if (!d.exists()) return;
+    for (const i of (d.data().imgs || [])) await Cloud.noteImgDel(i).catch(() => {});
+    await deleteDoc(doc(db, 'notes', id));
+  },
+  /** 垃圾桶裡按「永久刪除」：庫存品項（留一筆紀錄） */
+  async stockPurgeLog(id) {
+    const d = await getDoc(doc(db, 'stock', id)); if (!d.exists()) return; const c = d.data(), t = SL.total(c);
+    writeLog(null, id, c, { at: new Date().toISOString(), by: me.name || '', op: 'purge', what: '永久刪除', from: t, to: 0, note: '' });
+    await deleteDoc(doc(db, 'stock', id));
+  },
   nameToEmail,
 };
 
