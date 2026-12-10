@@ -41,15 +41,6 @@ jobs:
         run: npm run dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: 附上免安裝版（USB 用）
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          v=$(node -p "require('./package.json').version")
-          mv dist/win-unpacked dist/DailyList
-          cd dist && 7z a -tzip "DailyList-Portable.zip" DailyList >/dev/null
-          gh release upload "v$v" "DailyList-Portable.zip" --clobber
       - name: 正式發布
         shell: bash
         env:
