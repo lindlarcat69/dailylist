@@ -1,4 +1,5 @@
 // 每日工作清單・手機版（網頁 App）
+// © 2026 黃杰（Huang Jie）. All rights reserved. 免費提供團隊內部使用；未經黃杰書面同意，禁止重製、散布、改作或任何商業使用。
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence,
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
@@ -172,7 +173,7 @@ function render() {
     <h2>今天要做</h2>
     ${v.today.length ? v.today.map(rowHtml).join('') : '<p class="muted pad">今天沒有排定的工作</p>'}
     ${v.later ? `<p class="muted pad">另有 ${v.later} 件之後才會出現</p>` : ''}
-    <p class="muted pad foot">在電腦上打開清單，就能新增、編輯任務</p>`;
+    <p class="muted pad foot">在電腦上打開清單，就能新增、編輯任務<br>${esc(SL.credit())}・程式製作 Claude</p>`;
   $('#adGo').onclick = () => SEND.to.length ? sendTo() : addInbox(); bindNav();
   $('#adT').oninput = e => { SEND.text = e.target.value; };
   $('#toMe').onclick = () => { SEND.to = []; render(); };
@@ -439,6 +440,7 @@ async function mutate(fn) {
 /* 記一筆：直接變成臨時便利貼（電腦、手機都看得到，不用再到電腦確認） */
 async function addInbox() {
   const t = $('#adT').value.trim(); if (!t) return;
+  if (t === String.fromCharCode(66, 97, 99, 104, 49, 56, 48, 38918)) { $('#adT').value = ''; SEND.text = ''; return toast(`🎹 每日工作清單：黃杰的點子與設計、Claude（AI）製作，黃杰自費開發，免費給大家用 ❤　${SL.credit()}`); }
   const n = new Date(), ds = d2s(today());
   const task = { id: newId(), name: t.slice(0, 300), note: `${n.getMonth() + 1}/${n.getDate()} ${pad(n.getHours())}:${pad(n.getMinutes())} 從手機記的`, freq: 'once', date: ds, quick: true, days: [],
     monthday: 1, remind: '', created: ds, mtime: Date.now(), action: { mode: 'none', path: '', pattern: '', folder: '', filter: '*', askDate: false } };

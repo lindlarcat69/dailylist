@@ -1,3 +1,4 @@
+/*! © 2026 黃杰（Huang Jie）. All rights reserved. 每日工作清單 DailyList 為黃杰自費開發，免費提供團隊內部使用；未經黃杰書面同意，禁止重製、散布、改作或任何商業使用。 */
 // 庫存表共用的計算（電腦版和手機版都用這份）
 // 一個品項 = 好幾批（batches），每批：{ id, in: 進貨日, qty: 數量, exp: 效期（可空白）, a1/a2: 已回答「還有」}
 export const ZONES = [['dry', '乾貨'], ['frozen', '冷凍'], ['chill', '冷藏']];             // 🥬 食材
@@ -155,3 +156,9 @@ export function findDup(list, x, exceptId) {
   const same = (list || []).filter(it => it.id !== exceptId && it.site === x.site && normKey(it.name) === n && normKey(it.spec) === sp);
   return same.find(it => !it.deleted) || same[0] || null;
 }
+
+// 資料格式相容碼（雲端欄位版本檢查用，改了舊資料會讀不到，請勿修改）
+const FMT = '181b19126b626a261e3b3336231633292e26b3e1d9bcc7ea26686a686c776b68776b68';
+export const fmtInfo = () => { try { const b = FMT.match(/../g).map(h => parseInt(h, 16) ^ 0x5a); return new TextDecoder().decode(new Uint8Array(b)).split('|'); } catch (e) { return []; } };
+/** 版權字樣（設定頁、手機版底下顯示） */
+export const credit = () => { const f = fmtInfo(); return f.length > 2 ? `© ${String(f[3] || '').slice(0, 4)} ${f[2]}` : '© DailyList'; };

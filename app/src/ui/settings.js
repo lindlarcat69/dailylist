@@ -105,7 +105,7 @@ function openSettings(){
       <button class="mini" id="stLog">更新紀錄（每一版改了什麼）</button>
       <button class="mini" id="stTour">再看一次新手導覽</button>
       <div class="line"><button class="mini" id="stData" style="flex:1">打開紀錄資料夾</button><button class="mini" id="stQuit" style="flex:1;color:#8A2F17">結束程式</button></div>`)}
-    <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>白板、庫存、指派、請假交接這些功能在上面的「⋯」</div>`, '');
+    <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　${esc(S.credit||'')}・程式製作 Claude${S.ab?`（${String.fromCharCode(21407,20316,32773)}：${esc(S.ab)}）`:''}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>白板、庫存、指派、請假交接這些功能在上面的「⋯」</div>`, '');
   document.querySelectorAll('details.sg').forEach(d=>d.ontoggle=()=>{ d.open?SETG.add(d.dataset.g):SETG.delete(d.dataset.g); if (d.open && d.dataset.g==='backup') drawBackup(); });
   if (SETG.has('backup')) drawBackup();
   const put = async (k,v)=>{ S.settings[k]=v; applyLook(); await api('/api/settings',{[k]:v}); };

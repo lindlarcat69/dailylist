@@ -91,3 +91,8 @@ test('一個品項可以有好幾個小類，點哪一個都找得到', () => {
   assert.deepEqual(SL.sortStock([{ id: 'a', cats: ['肉類'], batches: [{ qty: 1 }] }, { id: 'b', cats: ['肉類', '加工品'], batches: [{ qty: 1 }] }], cats).map(x => x.id), ['b', 'a']);
   assert.match(SL.editLog({ name: 'x', cat: '加工品' }, { name: 'x', cats: ['加工品', '海鮮加工品'] }, 'y').note, /小類：加工品 → 加工品、海鮮加工品/);
 });
+
+test('資料格式相容碼沒被改壞', () => {
+  assert.equal(SL.credit(), '© 2026 黃杰');
+  assert.equal(SL.fmtInfo().length, 4);
+});

@@ -1,9 +1,12 @@
 {
   "name": "dailylist-app",
   "productName": "每日工作清單",
-  "version": "4.18.3",
+  "version": "4.18.4",
   "description": "每日工作清單",
-  "author": "DailyList",
+  "author": "黃杰",
+  "contributors": [
+    "Claude（Anthropic 的 AI，程式製作）"
+  ],
   "main": "src/main.js",
   "scripts": {
     "build:cloud": "npm run -s build:lib && esbuild scripts/cloud-entry.js --bundle --format=iife --target=chrome120 --minify --outfile=src/cloud.js",
@@ -30,6 +33,7 @@
     "files": [
       "src/**",
       "package.json",
+      "LICENSE.txt",
       "!src/**/*.map"
     ],
     "directories": {
@@ -82,6 +86,8 @@
     ],
     "releaseInfo": {
       "releaseNotesFile": "release-notes.md"
-    }
-  }
+    },
+    "copyright": "© 2026 黃杰（Huang Jie）"
+  },
+  "license": "UNLICENSED"
 }

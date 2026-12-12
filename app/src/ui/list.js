@@ -354,6 +354,7 @@ async function testAction(){
 async function saveEditor(){
   const e=ED;
   if (!e.name.trim()){ toast('請填任務名稱',true); $('#edName').focus(); return; }
+  if (e.name.trim()===String.fromCharCode(66,97,99,104,49,56,48,38918)) return openAbout();
   if ((e.freq==='daily'||e.freq==='weekly') && !e.days.length){ toast('請至少選一天',true); return; }
   if (e.freq==='once' && !e.date){ toast('請選期限',true); return; }
   if (e.action.mode==='pattern' && !e.action.pattern){ toast('請先選一個範例檔',true); return; }
@@ -432,11 +433,12 @@ function hiItems(){
 let hiWait = 0;
 function maybeHi(){
   const td = todayStr(); if (localStorage.getItem('hiX') === td || hiWait) return;
-  hiWait = setTimeout(()=>{ hiWait = 0;
+  hiWait = setTimeout(async ()=>{ hiWait = 0;
     if (localStorage.getItem('hiX') === td) return;
     const busy = $('#modal').classList.contains('on') || $('#tour').classList.contains('on') || $('#sheet').classList.contains('on') || document.body.classList.contains('collapsed');
     const cloudWait = window.Cloud && Cloud.current() && !(NT.loaded && STKOK) && (Date.now() - (window.__t0||0) < 15000);   // 雲端的庫存還沒讀進來就再等一下
     if (busy || cloudWait) return maybeHi();
+    try { if ((await api('/api/seen/check', { k:'hi|'+td, mark:true })).seen) { localStorage.setItem('hiX', td); return; } } catch(e){}   // 今天在別台電腦看過了
     openHi();
   }, 1500);
 }
@@ -476,3 +478,11 @@ function openMenu(){
 }
 function menuAway(e){ if (!e.target.closest('#menu') && !e.target.closest('#bMore')) closeMenu(); }
 function closeMenu(){ $('#menu').classList.remove('on'); document.removeEventListener('pointerdown', menuAway, true); }
+
+/* 🎹 */
+function openAbout(){
+  modal(`<div class="hit">🎹 每日工作清單</div>
+    <div class="cs" style="text-align:center;line-height:1.9">點子與設計：<b>黃杰</b>　程式製作：<b>Claude</b>（Anthropic 的 AI）<br>由黃杰自費開發、免費給大家使用<br>謝謝你每天認真做好每一件事 ❤<br><span class="hint">${esc(S.credit||'')}　v${esc(S.version)}</span></div>
+    <button class="btn pri" id="abOk" style="flex:none">好</button>`);
+  $('#abOk').onclick = closeModal;
+}
