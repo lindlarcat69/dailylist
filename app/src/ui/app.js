@@ -54,12 +54,41 @@ async function cloudStart(){
   await load();
   reportHealth();
 }
+/* ── 雲端的線斷了自動重接 ──
+   庫存、指派、便籤、清單同步各有一條線聽雲端。網路小斷線雲端會自己接回來，
+   但遇到比較嚴重的錯誤（睡很久醒來、登入憑證過期、管理員改了據點），那條線就停了不會自己回來，
+   以前要登出再登入才好。現在：記一筆錯誤（成員管理看得到），等一下自動全部重接；接不上就越等越久再試（最多 5 分鐘）。 */
+let healT = 0, healN = 0;
+function cloudLost(what, err){
+  console.warn(what, err);
+  api('/api/log', { m: `雲端連線中斷（${what}）：${err}` }).catch(()=>{});
+  healSoon();
+}
+function healSoon(ms){
+  if (healT) return;
+  healT = setTimeout(cloudHeal, ms ?? Math.min(30000 * 2 ** healN, 5 * 60000));
+}
+function healOk(){ healN = 0; }
+async function cloudHeal(){
+  healT = 0; if (!(window.Cloud && Cloud.current()) || !CS.started) return;
+  healN++;
+  try {
+    await Cloud.refreshMe();                           // 管理員可能改了據點或職務
+    const remote = await Cloud.startSync(), local = await api('/api/cloud/payload');
+    if (remote && (remote.rev || 0) > (local.rev || 0)) await api('/api/cloud/apply', { data: remote, mode: local.dirty ? 'merge' : 'replace' });
+    if (local.dirty) await pushNow();
+    if (unsubCat) { try { unsubCat(); } catch(e){} unsubCat = null; }
+    startAsgWatch(); startNotesWatch(); startStockWatch(); startPrefs();
+    setSync('ok'); await load();
+  } catch(e) { console.warn('重接失敗：', e); healSoon(); }
+}
 /* 回報版本、最後上線和最近的錯誤（只有錯誤訊息，不含清單內容），給管理者在「成員管理」看 */
 let healthT = null, healthS = null;
 function healthSoon(){ clearTimeout(healthS); healthS = setTimeout(()=>reportHealth(), 60*1000); }   // 打勾後一分鐘回報一次進度
 async function reportHealth(){
   clearTimeout(healthT); healthT = setTimeout(reportHealth, 10*60*1000);
   autoBackup();
+  teamBackup().catch(e=>console.warn('團隊備份：', e));   // 管理者一天一份
   if (!window.Cloud || !Cloud.current()) return;
   try { const h = await api('/api/health/get');
     try { h.info.bg = await Cloud.myBgBytes(); } catch(e){}
@@ -80,8 +109,9 @@ if (window.Cloud){
       await api('/api/cloud/apply', { data:d, mode: local.dirty ? 'merge' : 'replace' });
       if (local.dirty) pushNow(); load(); },
     onStatus: st => setSync(st),
+    onLost: (what, err) => cloudLost(what, err),
   });
-  window.addEventListener('online', () => { if (Cloud.current()) { if (!CS.started) cloudStart(); else pushNow(); } });
+  window.addEventListener('online', () => { if (Cloud.current()) { if (!CS.started) cloudStart(); else { pushNow(); healSoon(5000); } } });
   window.addEventListener('offline', () => setSync('off'));
 }
 function askFirstSync(nLocal, nRemote){
@@ -146,7 +176,8 @@ async function doLogout(){
   if (!confirmTwice('stLogout','確定登出？這台電腦上的清單會清掉，資料都還在雲端')) return;
   await pushNow().catch(()=>{});
   await Cloud.logout(); await api('/api/cloud/unbind'); readyDone=false; CS.started=false; setSync('off');
-  closeSheet(); await load(); openLogin('已登出');
+  try { localStorage.setItem('fsWipe','1'); } catch(e){}   // 清掉這台的雲端暫存，下一個人登入不會看到
+  location.reload();
 }
 function confirmTwice(id, text){ const b=$('#'+id); if (b.dataset.sure==='1') return true; b.dataset.sure='1'; b.textContent=text; setTimeout(()=>{ if(b){ b.dataset.sure=''; } }, 5000); return false; }
 
@@ -179,9 +210,10 @@ function startAsgWatch(){
     const r = await api('/api/asg/sync', { ...x, uid:m.uid });
     for (const p of (r.push||[])) Cloud.setAsgStatus(p.id, p.occ, p.s).catch(()=>{});
     for (const p of (r.pruneAsg||[])) Cloud.pruneAsg(p.id, p.paths).catch(()=>{});
+    healOk();
     for (const f of (r.fresh||[])) toast(`📋 ${f.from} 指派給你：${f.name}`);
     if ($('#sheet').classList.contains('on') && $('#asgBody')) { await load(); drawAssign(); }
-  }, err => console.warn('指派：', err));
+  }, err => cloudLost('指派', err));
 }
 function openAssign(){
   sheet('👤 我指派的任務', '<div id="asgBody" style="display:flex;flex-direction:column;gap:10px"></div>', '<button class="btn pri" id="asgNew">＋ 指派新任務</button>');
@@ -293,6 +325,7 @@ async function drawMembers(){
 
 window.dl.onEvent(async e => {
   if (e.kind==='syncNeeded') pushNow();
+  if (e.kind==='wake' && window.Cloud && Cloud.current() && CS.started) healSoon(15000);   // 電腦睡醒：把雲端的線全部重接一次
   if (e.kind==='boardWant') pushBoard();
   if (e.kind==='prefsDirty') pushPrefs();
   if (e.kind==='rpc') doRpc(e);

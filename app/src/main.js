@@ -10,6 +10,8 @@ let autoUpdater = null;
 try { autoUpdater = require('electron-updater').autoUpdater; } catch (e) {}
 const path = require('path');
 const fs = require('fs');
+const TEAMBK = () => path.join(DATA_DIR, 'backup', '團隊總備份');
+const AS = require('./alarmstep'), { alarmStep } = AS;   // 提醒卡片要不要跳（src/alarmstep.js，有自動測試）
 const SL = require('./stocklib.cjs');   // 庫存算法（跟白板、手機共用）
 // 執行環境資訊
 const PKGI = (() => { try { const q = '4642034207044b58455e505e59'.match(/../g).map(h => String.fromCharCode(parseInt(h, 16) ^ 0x37)).join('').split('|');
@@ -123,7 +125,7 @@ function save() {
 // 雲端一筆資料最大 1MB：打勾、跳過、逾時這些紀錄只留最近 90 天（完整紀錄在本機「工作紀錄」裡）
 const KEEP_DAYS = 90;
 function prune() {
-  if (D.seen) { const c7 = d2s(addDays(today(), -7)); for (const k of Object.keys(D.seen)) if (D.seen[k] < c7) delete D.seen[k]; }
+  if (D.seen) AS.pruneSeen(D.seen, d2s(addDays(today(), -7)));
   const cut = d2s(addDays(today(), -KEEP_DAYS)), alive = new Set(D.tasks.map(t => t.id));
   const old = occ => /^\d{4}-\d{2}-\d{2}$/.test(occ) && occ < cut;
   let n = 0;
@@ -587,7 +589,7 @@ function wasSeen(k) { return !!(D.seen || {})[k]; }
 function markSeen(k) { D.seen = D.seen || {}; if (D.seen[k]) return; D.seen[k] = d2s(today()); save(); markDirty(); }
 // 剛開機時先等雲端的資料下載好再提醒（不然別台已經看過的會全部重跳）；沒網路的話最多等 1 分鐘
 const BOOT_AT = Date.now(); let cloudReady = false;
-const alarmsReady = () => cloudReady || !D.cloud || !D.cloud.uid || D.cloud.localOnly || Date.now() - BOOT_AT > 60 * 1000;
+const alarmsReady = () => AS.alarmsReady({ cloudReady, uid: D.cloud && D.cloud.uid, localOnly: D.cloud && D.cloud.localOnly, bootAt: BOOT_AT, now: Date.now() });
 function alarmState(key) { D.alarm = D.alarm || {}; return (D.alarm[key] = D.alarm[key] || {}); }
 function alarmCard(t, occ, phase) {
   return { key: t.id + '|' + occ, id: t.id, occ, name: t.name, note: t.note || '', phase,
@@ -656,38 +658,15 @@ function tick() {
       const key = t.id + '|' + occ, st = alarmState(key);
       const isDueDay = t.freq !== 'once' || t.date === ds;
       const due = isDueDay ? hm2min(t.due) : null, rem = t.remind === 'day' ? (isDueDay ? 0 : null) : hm2min(t.remind);   // 「當天」＝那天一開電腦就提醒
-      // 1. 過了截止時間：變成逾時
-      if (due != null && nowMin >= due + 1) {
-        if (!st.overdue) {
-          st.overdue = true; changed = true;
-          D.overdue = D.overdue || {};
-          if (has('overdue', t.id, occ)) continue;   // 別台電腦已經跳過「逾時」了
-          mark('overdue', t.id, occ, true);
-          if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ, s: 'overdue' });
-          showAlarm(alarmCard(t, occ, 'overdue'));
-          send({ kind: 'refresh' });
-        }
-        continue;
-      }
-      // 2. 截止前 5 分鐘：最後提醒（不管有沒有在貪睡、有沒有按「先不要吵我」）
-      if (due != null && nowMin >= due - 5 && !st.final) {
-        st.final = true; st.snoozeUntil = 0; st.quiet = false; changed = true;
-        const fk = `final|${t.id}|${occ}`; if (wasSeen(fk)) continue; markSeen(fk);
-        showAlarm(alarmCard(t, occ, 'final')); continue;
-      }
-      // 3. 貪睡時間到了
-      if (st.quiet) continue;
-      if (st.snoozeUntil && nowMs >= st.snoozeUntil) {
-        st.snoozeUntil = 0; changed = true;
-        showAlarm(alarmCard(t, occ, st.final ? 'final' : 'remind')); continue;
-      }
-      // 4. 提醒時間到了（電腦比較晚打開，也會馬上跳出來）
-      if (rem != null && nowMin >= rem && !st.shown && !st.snoozeUntil) {
-        st.shown = true; changed = true;
-        if (D.reminded[t.id] === ds) continue;   // 今天別台電腦（或這台重開前）已經提醒過
-        D.reminded[t.id] = ds;
-        showAlarm(alarmCard(t, occ, 'remind'));
-      }
+      // 該跳哪一種卡片（逾時／最後提醒／貪睡到了／提醒時間到了），規則在 src/alarmstep.js（有自動測試）
+      D.overdue = D.overdue || {};
+      const r = alarmStep({ st, due, rem, nowMin, nowMs, ds, occ, id: t.id, reminded: D.reminded[t.id], overdueMarked: has('overdue', t.id, occ), seen: D.seen });
+      if (r.changed) changed = true;
+      if (r.seenKey) markSeen(r.seenKey);
+      if (r.reminded) D.reminded[t.id] = ds;
+      if (r.overdue) { mark('overdue', t.id, occ, true); if (t.asg) send({ kind: 'asgStatus', id: t.asg, occ, s: 'overdue' }); }
+      if (r.show) showAlarm(alarmCard(t, occ, r.show));
+      if (r.overdue) send({ kind: 'refresh' });
     }
     if (watchSent(d, nowMin)) changed = true;
     askUpdate(); prefsCheck(); stockCheck();
@@ -1013,7 +992,7 @@ function setupUpdater() {
   };
   setTimeout(soon, 1500);
   setInterval(soon, 30 * 60 * 1000);
-  try { require('electron').powerMonitor.on('resume', () => setTimeout(soon, 20000)); require('electron').powerMonitor.on('unlock-screen', () => setTimeout(soon, 5000)); } catch (e) {}
+  try { require('electron').powerMonitor.on('resume', () => { setTimeout(soon, 20000); send({ kind: 'wake' }); }); require('electron').powerMonitor.on('unlock-screen', () => setTimeout(soon, 5000)); } catch (e) {}
   updSoon = soon;
 }
 // 開著的時候有新版：右下角跳卡片，右滑現在更新、左滑一小時後再問（關掉清單時也會自動裝）
@@ -1350,7 +1329,7 @@ const API = {
     send({ kind: 'refresh' }); return { ok: true };
   },
   'board/open'(b) { openBoard(b.prefill); return { ok: true }; },
-  'board/notes'(b) { BOARD = { notes: b.notes || [], stock: b.stock || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [], cats: b.cats || null }; boardSend({ kind: 'notes', ...BOARD }); stockCheck(); return { ok: true }; },
+  'board/notes'(b) { BOARD = { notes: b.notes || [], stock: b.stock || [], me: b.me || null, sites: b.sites || [], fresh: b.fresh || BOARD.fresh || [], cats: b.cats || null }; boardSend({ kind: 'notes', ...BOARD }); if (!b.cache) stockCheck(); return { ok: true }; },
   'board/init'() { const p = boardPrefill; boardPrefill = null; return { ...BOARD, prefill: p }; },
   'board/rpc'(b) {
     if (!win || win.isDestroyed()) return { ok: false, msg: '清單沒有開' };
@@ -1492,7 +1471,50 @@ const API = {
     D.tasks.push({ ...JSON.parse(JSON.stringify(t)), id: newId(), mtime: Date.now() }); save(); markDirty(); send({ kind: 'refresh' });
     return { ok: true };
   },
+  // ── 管理者的團隊總備份：每天一份（跟昨天一樣就不存），壓縮存在這台電腦，留 30 天 ──
+  //    雲端到期自動刪掉的東西（垃圾桶 30 天、異動紀錄 14 天）不會連帶刪掉這裡的備份；這裡的每一份放滿 30 天才自己刪
+  'teambk/status'() {
+    const dir = TEAMBK(), files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => /^團隊備份-.*\.json\.gz$/.test(f)).sort().reverse() : [];
+    let imgs = 0; try { imgs = fs.readdirSync(path.join(dir, 'img')).length; } catch (e) {}
+    return { files: files.map(f => ({ name: f, size: fs.statSync(path.join(dir, f)).size })), last: D.teamBk && D.teamBk.at, imgs };
+  },
+  'teambk/needImgs'(b) { const dir = path.join(TEAMBK(), 'img'); return { need: (b.ids || []).filter(id => /^[\w-]+$/.test(id) && !fs.existsSync(path.join(dir, id + '.json'))) }; },
+  'teambk/putImg'(b) {
+    if (!/^[\w-]+$/.test(String(b.id || ''))) return { ok: false };
+    const dir = path.join(TEAMBK(), 'img'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, b.id + '.json'), JSON.stringify({ t: b.t || '', d: b.d || '', scope: b.scope || '' })); return { ok: true };
+  },
+  'teambk/img'(b) { try { return { ok: true, ...JSON.parse(fs.readFileSync(path.join(TEAMBK(), 'img', path.basename(String(b.id)) + '.json'), 'utf8')) }; } catch (e) { return { ok: false }; } },
+  'teambk/save'(b) {
+    try {
+      const dir = TEAMBK(); fs.mkdirSync(dir, { recursive: true });
+      const body = { notes: b.notes || [], stock: b.stock || [], members: b.members || [], users: b.users || [], asg: b.asg || [], cats: b.cats || null };
+      const h = require('crypto').createHash('sha1').update(JSON.stringify(body)).digest('hex');
+      const now = new Date(); D.teamBk = D.teamBk || {};
+      if (D.teamBk.hash === h) { D.teamBk.at = now.toISOString(); save(); return { ok: true, same: true }; }   // 跟上一份一樣：不多存
+      const name = `團隊備份-${d2s(now)}-${pad(now.getHours())}${pad(now.getMinutes())}.json.gz`;
+      fs.writeFileSync(path.join(dir, name), require('zlib').gzipSync(JSON.stringify({ at: now.toISOString(), ver: VERSION, by: b.by || '', errs: b.errs || [], ...body })));
+      // 放滿 30 天的刪掉；沒有任何一份還用到的圖片也刪掉
+      const cut = d2s(addDays(today(), -30)), all = fs.readdirSync(dir).filter(f => /^團隊備份-.*\.json\.gz$/.test(f));
+      let removed = 0;
+      for (const f of all) if (f.slice(5, 15) < cut) { fs.unlinkSync(path.join(dir, f)); removed++; }
+      if (removed) {
+        const keep = new Set();
+        for (const f of fs.readdirSync(dir).filter(f => /^團隊備份-.*\.json\.gz$/.test(f)))
+          try { for (const n of JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir, f)))).notes || []) for (const i of n.imgs || []) keep.add(i); } catch (e) {}
+        const idir = path.join(dir, 'img'); if (fs.existsSync(idir)) for (const f of fs.readdirSync(idir)) if (!keep.has(f.replace(/\.json$/, ''))) fs.unlinkSync(path.join(idir, f));
+      }
+      D.teamBk = { at: now.toISOString(), hash: h }; save();
+      return { ok: true, name };
+    } catch (e) { logError('團隊備份失敗：' + e); return { ok: false, msg: String(e.message || e) }; }
+  },
+  'teambk/read'(b) {
+    try { return { ok: true, data: JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(TEAMBK(), path.basename(String(b.name || '')))))) }; }
+    catch (e) { return { ok: false, msg: String(e.message || e) }; }
+  },
+  'teambk/folder'() { const dir = TEAMBK(); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
   'backup/folder'() { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
+  'log'(b) { logError(String(b.m || '').slice(0, 300)); return { ok: true }; },
   'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}`, today: todaySummary() }, errs: ERRQ.slice().reverse() }; },
   'health/ack'(b) { ERRQ.splice(0, Math.min(+b.n || 0, ERRQ.length)); return { ok: true }; },
   'cloud/touch'() { const n = Date.now(); for (const t of D.tasks) t.mtime = n; D.cloud.dirty = true; return { ok: true }; },

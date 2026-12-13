@@ -163,6 +163,6 @@ function startPrefs(){
     }
     await load();
     if (isFirst && (p.k || need.length)) toast('已帶入你帳號的設定' + (p.k ? '、Gemini 金鑰' : '') + (need.length ? '、背景' : ''));
-  }, err => console.warn('設定同步：', err));
+  }, err => cloudLost('個人設定', err));
 }
 

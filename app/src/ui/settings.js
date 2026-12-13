@@ -20,6 +20,92 @@ async function autoBackup(){
 }
 setTimeout(autoBackup, 90*1000); setInterval(autoBackup, 3*3600*1000);   // 沒登入的也會備份自己的清單
 let BKV = null;   // 正在看的那份備份
+/* ── 🗂 團隊總備份（只有管理者）：每天一份，跟昨天一樣就不存，留 30 天 ──
+   庫存、便籤本來就在管理者這台（0 次讀取）；每個人的清單、指派、成員一天讀一次；圖片每張只下載一次 */
+let TBV = null, TBK = 'n';
+async function teamBackup(force){
+  const c = window.Cloud && Cloud.current();
+  if (!c || c.role!=='admin') return { ok:false, msg:'只有管理者可以' };
+  if (!(NT.loaded && STKOK)) return { ok:false, msg:'雲端資料還沒讀進來，等一下再試' };
+  if (!force && localStorage.getItem('teamBk') === todayStr()) return { ok:true, skip:true };
+  const dump = await Cloud.teamDump();
+  let members = []; try { members = await Cloud.listMembers(); } catch(e){ dump.errs.push('成員：'+e.message); }
+  const owner = new Map(); for (const n of NT.list) for (const i of (n.imgs||[])) owner.set(i, n.scope);
+  const need = (await api('/api/teambk/needImgs', { ids:[...owner.keys()] })).need || [];
+  for (const id of need) { try { const t = await Cloud.noteImgGet(id,false), d = await Cloud.noteImgGet(id,true);
+    if (t || d) await api('/api/teambk/putImg', { id, t, d, scope: owner.get(id) }); } catch(e){} }
+  const r = await api('/api/teambk/save', { notes:NT.list, stock:STK, members, users:dump.users, asg:dump.asg, cats:STKCAT, by:c.name||'', errs:dump.errs });
+  if (r.ok) localStorage.setItem('teamBk', todayStr());
+  if (dump.errs.length) api('/api/log', { m:'團隊備份：'+dump.errs.join('；') });
+  return { ...r, errs: dump.errs };
+}
+async function drawTeamBk(){
+  const box = $('#tbBox'); if (!box) return;
+  const st = await api('/api/teambk/status');
+  const fmt = f => f.name.replace(/^團隊備份-|\.json\.gz$/g,'').replace(/-(\d\d)(\d\d)$/,' $1:$2');
+  box.innerHTML = `<div class="hint">每天自動把全團隊的庫存、便籤（含圖片）、每個人的清單、指派存一份在這台電腦，跟上一份一樣就不多存，留 30 天。雲端自動清掉的東西（垃圾桶、舊紀錄），這裡照樣留到放滿 30 天。</div>
+    <div class="set"><div>上次備份<small>${esc(st.last?agoText(st.last):'還沒備份過')}・${st.files.length} 份・圖片 ${st.imgs} 張</small></div><button class="mini pri" id="tbNow">現在備份</button></div>
+    <button class="mini" id="tbDir">打開團隊備份資料夾</button>
+    ${st.files.length?`<span class="lab" style="margin:4px 0 0">從團隊備份找回</span>
+      <div class="line"><select class="inp" id="tbSel" style="flex:1;height:36px">${st.files.map(f=>`<option value="${esc(f.name)}" ${TBV&&TBV.name===f.name?'selected':''}>${esc(fmt(f))}</option>`).join('')}</select><button class="mini" id="tbOpen">打開</button></div>
+      <div id="tbList"></div>`:''}`;
+  $('#tbNow').onclick=async()=>{ const b=$('#tbNow'); b.disabled=true; b.textContent='備份中…';
+    try { const r=await teamBackup(true); toast(!r.ok?'備份失敗：'+(r.msg||''):r.same?'跟上一份一樣，不用多存':(r.errs&&r.errs.length?'備份好了（'+r.errs.join('；')+'）':'備份好了'), !r.ok); } catch(e){ toast('備份失敗：'+e.message,true); }
+    drawTeamBk(); };
+  $('#tbDir').onclick=()=>api('/api/teambk/folder');
+  const bo=$('#tbOpen'); if (bo) bo.onclick=async()=>{ const name=$('#tbSel').value; const r=await api('/api/teambk/read',{name}); if(!r.ok) return toast('打不開：'+(r.msg||''),true); TBV={name,data:r.data}; TBK='n'; drawTbList(); };
+  if (TBV) drawTbList();
+}
+async function drawTbList(){
+  const el = $('#tbList'); if (!el || !TBV) return;
+  const d = TBV.data, when = new Date(d.at).toLocaleString('zh-TW',{hour12:false}), tag = `團隊備份 ${d.at.slice(5,10).replace('-','/')}`;
+  const nm = new Map((d.members||[]).map(m=>[m.uid,m.name]));
+  const kinds = [['n','📌 便籤'],['s','📦 庫存'],...(d.users||[]).map(u=>['u:'+u.uid,'📋 '+(nm.get(u.uid)||'（不明）')+' 的清單'])];
+  let rows = '', hint = '';
+  const row = (id, label, sub, btn) => `<div class="set"><div>${esc(label)}<small>${esc(sub)}</small></div><button class="mini" data-tb="${esc(id)}">${btn}</button></div>`;
+  const sameN = (a,b) => a.title===b.title && (a.cond||'')===(b.cond||'') && JSON.stringify(a.imgs||[])===JSON.stringify(b.imgs||[]);
+  const sameS = (a,b) => JSON.stringify([a.batches||[],a.unit||'',a.plans||[],a.name,a.spec||'',a.zone,a.cats||[]])===JSON.stringify([b.batches||[],b.unit||'',b.plans||[],b.name,b.spec||'',b.zone,b.cats||[]]);
+  if (TBK==='n'){
+    const now = new Map(NT.list.map(n=>[n.id,n]));
+    for (const n of (d.notes||[]).filter(n=>!n.deleted)) { const c = now.get(n.id), t = n.title.split('\n')[0].slice(0,40), sub = `${n.scope==='all'?'公司':n.scope}・${n.authorName||''}${(n.imgs||[]).length?`・${n.imgs.length} 張圖`:''}`;
+      if (!c || c.deleted) rows += row(n.id, t, sub+'・現在不見了', '找回');
+      else if (!sameN(n,c)) rows += row(n.id, t, sub+'・後來被改過', '換回這版'); }
+    hint = '「後來被改過」的換回去時，現在的內容會留在那張便籤的修改紀錄裡。';
+  } else if (TBK==='s'){
+    const now = new Map((STK||[]).map(x=>[x.id,x]));
+    for (const x of (d.stock||[]).filter(x=>!x.deleted)) { const c = now.get(x.id), sub = `${x.site}・那時 ${SLtotal(x)} ${x.unit||''}`;
+      if (!c || c.deleted) rows += row(x.id, x.name+(x.spec?' '+x.spec:''), sub+'・現在不見了', '找回');
+      else if (!sameS(x,c)) rows += row(x.id, x.name+(x.spec?' '+x.spec:''), `${sub}・現在 ${SLtotal(c)} ${c.unit||''}`, '換回這版'); }
+    hint = '換回的品項會在異動紀錄寫「復原「'+tag+'」」，看得到是誰從備份改回來的。';
+  } else {
+    const uid = TBK.slice(2), u = (d.users||[]).find(x=>x.uid===uid) || {};
+    el.innerHTML = '<div class="hint">讀取他現在的清單…</div>';
+    let cur = null; try { cur = await Cloud.userData(uid); } catch(e){ el.innerHTML = `<div class="hint">讀不到他現在的清單：${esc(e.message)}</div>`; return; }
+    const has = new Set(((cur&&cur.tasks)||[]).map(t=>t.id)), td = todayStr();
+    for (const t of (u.tasks||[])) if (!has.has(t.id) && (t.freq!=='once' || (t.date||'') >= td)) rows += row(t.id, t.name, t.freq==='once'?'單次 '+(t.date||''):'重複的工作', '找回');
+    hint = '找回的事會直接出現在他的清單上（他的電腦開著的話幾秒內就看得到）。';
+  }
+  el.innerHTML = `<div class="hint">這份是 ${esc(when)} 備份的。</div>
+    <div class="line"><select class="inp" id="tbKind" style="flex:1;height:36px">${kinds.map(([k,l])=>`<option value="${esc(k)}" ${k===TBK?'selected':''}>${esc(l)}</option>`).join('')}</select></div>
+    ${(d.errs||[]).length?`<div class="hint">⚠ 這份有些沒備到：${esc(d.errs.join('；'))}</div>`:''}
+    ${rows || '<div class="hint">跟現在一樣，沒有要找回的 👍</div>'}${rows&&hint?`<div class="hint">${esc(hint)}</div>`:''}`;
+  $('#tbKind').onchange = e => { TBK = e.target.value; drawTbList(); };
+  el.querySelectorAll('[data-tb]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true; const id=b.dataset.tb, old=b.textContent; b.textContent='處理中…';
+    try{
+      if (TBK==='n'){ const n=d.notes.find(x=>x.id===id), imgs=[];
+        for (const i of (n.imgs||[])) { const x=await api('/api/teambk/img',{id:i}); if (x.ok) imgs.push(x); }
+        await Cloud.restoreNote(n, imgs);
+        if (imgs.length < (n.imgs||[]).length) toast(`找回了，但有 ${(n.imgs||[]).length-imgs.length} 張圖片備份裡沒有`, true); }
+      else if (TBK==='s'){ const x=d.stock.find(y=>y.id===id), c=(STK||[]).find(y=>y.id===id);
+        if (c && c.deleted) await Cloud.stockTrash(id,false);
+        if (!c) { const nid = await Cloud.stockSave({...x}); if ((x.plans||[]).length) await Cloud.stockOp(nid,'restore',{ prev:{ plans:x.plans }, what:tag }); }
+        else { await Cloud.stockSave({...x}, id); await Cloud.stockOp(id,'restore',{ prev:{ batches:x.batches||[], unit:x.unit||'', plans:x.plans||[] }, what:tag }); } }
+      else { const u=d.users.find(x=>x.uid===TBK.slice(2)), t=u.tasks.find(x=>x.id===id); await Cloud.restoreUserTask(u.uid, t); }
+      b.textContent='找回了 ✓'; toast('找回來了');
+    }catch(e){ b.disabled=false; b.textContent=old; toast(e.message,true); }
+  });
+}
 async function drawBackup(){
   const box = $('#bkBox'); if (!box) return;
   const st = await api('/api/backup/status');
@@ -70,7 +156,7 @@ function openSettings(){
   sheet('設定', `
     <div class="qa" style="gap:6px">${c.uid
       ? `<div class="set"><div>👤 ${esc(c.name)}${c.role==='admin'?'（管理者）':''}<small>${esc(window.Cloud?Cloud.site():'')}・${esc(syncLabel()||'☁')}・資料存在雲端，換電腦登入也看得到</small></div></div>
-         <div class="line">${c.role==='admin'?'<button class="mini pri" id="stMembers" style="flex:1">管理成員</button>':''}<button class="mini" id="stLogout" style="flex:1">登出</button></div>`
+         <div class="line">${c.role==='admin'?'<button class="mini pri" id="stMembers" style="flex:1">管理成員</button>':''}<button class="mini" id="stReconn" style="flex:1" title="庫存、指派看不到或不會更新的時候按">🔄 重新連線</button><button class="mini" id="stLogout" style="flex:1">登出</button></div>`
       : `<div class="set"><div>👤 還沒登入<small>現在資料只存在這台電腦</small></div></div><button class="mini pri" id="stLogin">登入</button>`}</div>
     ${S.updateReady?`<button class="mini pri" id="stUpd">新版本 ${esc(S.updateReady)} 已下載，立刻更新</button>`:''}
     <div><span class="lab">怎麼稱呼你${c.uid?'<span class="hint">　只改清單上打招呼的稱呼，登入用的名字不會變</span>':''}</span><input class="inp" id="stName" value="${esc((s.nick||'').trim()||s.name||'')}" placeholder="${esc(s.name||'例如：小杰')}"></div>
@@ -98,6 +184,7 @@ function openSettings(){
       <button class="mini" id="stGuide">不知道在哪？點我，一步一步帶你拿</button>`}
       <div class="hint">金鑰用的是你自己 Google 帳號的免費額度。輸入的句子會送到 Google 處理，請不要打學生或同事的個資。</div>`)}
     ${G('backup','💾 備份','每週自動備份、找回刪掉的東西',`<div id="bkBox"><div class="hint">讀取中…</div></div>`)}
+    ${((window.Cloud&&Cloud.current())||{}).role==='admin' ? G('teambk','🗂 團隊總備份','全團隊每天一份，只有管理者看得到',`<div id="tbBox"><div class="hint">讀取中…</div></div>`) : ''}
     ${G('other','⚙ 其他','開機、更新、說明',`
       <div class="set"><div>開機自動打開</div>${sw('stAuto', s.autostart)}</div>
       <div class="set"><div>輸入法相容模式<small>注音每點一格就跳回英文的話，打開試試看（清單會自己重開一次）</small></div>${sw('stIme', window.IMEC)}</div>
@@ -106,13 +193,14 @@ function openSettings(){
       <button class="mini" id="stTour">再看一次新手導覽</button>
       <div class="line"><button class="mini" id="stData" style="flex:1">打開紀錄資料夾</button><button class="mini" id="stQuit" style="flex:1;color:#8A2F17">結束程式</button></div>`)}
     <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　${esc(S.credit||'')}・程式製作 Claude${S.ab?`（${String.fromCharCode(21407,20316,32773)}：${esc(S.ab)}）`:''}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>白板、庫存、指派、請假交接這些功能在上面的「⋯」</div>`, '');
-  document.querySelectorAll('details.sg').forEach(d=>d.ontoggle=()=>{ d.open?SETG.add(d.dataset.g):SETG.delete(d.dataset.g); if (d.open && d.dataset.g==='backup') drawBackup(); });
-  if (SETG.has('backup')) drawBackup();
+  document.querySelectorAll('details.sg').forEach(d=>d.ontoggle=()=>{ d.open?SETG.add(d.dataset.g):SETG.delete(d.dataset.g); if (d.open && d.dataset.g==='backup') drawBackup(); if (d.open && d.dataset.g==='teambk') drawTeamBk(); });
+  if (SETG.has('backup')) drawBackup(); if (SETG.has('teambk')) drawTeamBk();
   const put = async (k,v)=>{ S.settings[k]=v; applyLook(); await api('/api/settings',{[k]:v}); };
   const sn=$('#stName'); if (sn) sn.onchange=async ev=>{ const v=ev.target.value.trim(); if (c.uid) await put('nick', v===s.name?'':v); else { await put('name', v); await put('nick', ''); } render(); toast(v?`好，之後叫你「${v}」`:'改回用登入的名字'); };
   { const si=$('#stIme'); if (si) si.onclick=async()=>{ const on=!window.IMEC; toast(on?'打開輸入法相容模式，清單會重開一次…':'關掉輸入法相容模式，清單會重開一次…'); await api('/api/ime/set',{on}); }; }
   const sm=$('#stMembers'); if (sm) sm.onclick=()=>openMembers();
   const so=$('#stLogout'); if (so) so.onclick=doLogout;
+  const sr=$('#stReconn'); if (sr) sr.onclick=async()=>{ sr.disabled=true; sr.textContent='連線中…'; clearTimeout(healT); healT=0; healN=0; await cloudHeal(); toast('重新連線好了'); sr.disabled=false; sr.textContent='🔄 重新連線'; };
   const sl=$('#stLogin'); if (sl) sl.onclick=()=>{ closeSheet(); readyDone=true; openLogin(); };
   const su=$('#stUpd'); if (su) su.onclick=()=>api('/api/update/install');
   const sc=$('#stChk'); if (sc) sc.onclick=async()=>{ sc.textContent='檢查中…'; const r=await api('/api/update/check'); sc.textContent = r.ok ? (r.newer?`有新版 ${r.latest}，下載中…`:'已經是最新版') : (r.msg||'檢查失敗'); };

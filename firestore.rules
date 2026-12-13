@@ -30,7 +30,7 @@ service cloud.firestore {
 
     // 指派任務：指派的人和被指派的人看得到；被指派的人只能改自己的完成狀態
     match /assignments/{id} {
-      allow read: if isMember() && (resource.data.from == request.auth.uid || request.auth.uid in resource.data.to);
+      allow read: if isMember() && (resource.data.from == request.auth.uid || request.auth.uid in resource.data.to || isAdmin());   // 管理者：團隊總備份
       allow create: if isMember() && request.resource.data.from == request.auth.uid && request.resource.data.to is list;
       allow update: if isMember() && (
         (resource.data.from == request.auth.uid && request.resource.data.from == request.auth.uid)
@@ -101,8 +101,9 @@ service cloud.firestore {
     }
 
     // 每個人自己的清單：只有本人能讀寫
+    // 個人清單：自己讀寫；管理者可以讀（團隊總備份）、可以放回備份裡的東西
     match /userData/{uid} {
-      allow read, write: if isMember() && uid == request.auth.uid;
+      allow read, write: if isMember() && (uid == request.auth.uid || isAdmin());
     }
   }
 }

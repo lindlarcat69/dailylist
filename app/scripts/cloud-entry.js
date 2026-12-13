@@ -7,7 +7,7 @@ import {
 import {
   initializeFirestore, doc, getDoc, setDoc, onSnapshot, collection, getDocs,
   writeBatch, updateDoc, serverTimestamp, query, where, addDoc, deleteDoc, deleteField, FieldPath, runTransaction,
-  getAggregateFromServer, count, sum, limit,
+  getAggregateFromServer, count, sum, limit, persistentLocalCache, persistentSingleTabManager,
 } from 'firebase/firestore';
 import * as SL from './stocklib.js';
 const planTried = new Set();
@@ -32,7 +32,12 @@ const DOMAIN = 'dailylist-linkou.app';
 
 const app = initializeApp(CONFIG);
 const auth = getAuth(app);
-const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+// 雲端資料在這台電腦留一份暫存：下次打開只下載有變動的，比較省每天的讀取額度
+// 登出時會清掉（換人登入不會看到上一個人的資料）
+try { if (localStorage.getItem('fsWipe')) { localStorage.removeItem('fsWipe'); indexedDB.deleteDatabase(`firestore/[DEFAULT]/${CONFIG.projectId}/main`); } } catch (e) {}
+let db;
+try { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: persistentLocalCache({ tabManager: persistentSingleTabManager() }) }); }
+catch (e) { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }); }
 setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 // 名字（中文）→ 登入用的 Email：把 UTF-8 轉成 16 進位
@@ -60,15 +65,15 @@ let unsubNotes = null;
 let unsubPrefs = null;
 let unsubStock = null;
 let lastRev = 0;
-let handlers = { onRemote: null, onMember: null, onStatus: null };
+let handlers = { onRemote: null, onMember: null, onStatus: null, onLost: null };
 const status = s => handlers.onStatus && handlers.onStatus(s);
 
 // 這個人看得到的據點：主據點＋管理者另外開的
 const mySites = () => [...new Set([me.site || '林口', ...((me && me.sites) || [])])];
 // 一個欄位有好幾個值：每個值各聽一次再合起來（資料庫規則才驗證得過）
 function watchMany(col, field, values, cb, err) {
-  const parts = {}, fire = () => { if (values.every(v => parts[v])) cb(values.flatMap(v => parts[v])); };
-  const us = values.map(v => onSnapshot(query(col, where(field, '==', v)), s => { parts[v] = s.docs; fire(); }, err));
+  const parts = {}, cache = {}, fire = () => { if (values.every(v => parts[v])) cb(values.flatMap(v => parts[v]), values.some(v => cache[v])); };
+  const us = values.map(v => onSnapshot(query(col, where(field, '==', v)), s => { parts[v] = s.docs; cache[v] = s.metadata.fromCache; fire(); }, err));
   return () => us.forEach(u => u());
 }
 async function loadMember(uid) {
@@ -88,6 +93,8 @@ const Cloud = {
   site() { return (me && me.site) || SITE; },
   on(h) { handlers = { ...handlers, ...h }; },
   current() { return me; },
+  /** 重新讀自己的成員資料（管理員改了據點、職務，重接時用新的） */
+  async refreshMe() { if (!me || me.offline) return me; try { const m = await loadMember(me.uid); if (m && m.active !== false) me = m; } catch (e) {} return me; },
   /** 等 Firebase 確認目前的登入狀態 */
   ready() {
     return new Promise(res => {
@@ -203,7 +210,7 @@ const Cloud = {
       if (!s.exists() || s.metadata.hasPendingWrites) return;
       const d = s.data();
       if ((d.rev || 0) > lastRev) { lastRev = d.rev || 0; handlers.onRemote && handlers.onRemote(d); }
-    }, e => status('error:' + errText(e)));
+    }, e => { status('error:' + errText(e)); handlers.onLost && handlers.onLost('清單同步', errText(e)); });
     return data;
   },
   async push(payload, device) {
@@ -225,8 +232,8 @@ const Cloud = {
     const fire = () => { if (A && B) cb({ toMe: A, sent: B }); };
     const err = e => onErr && onErr(errText(e));
     unsubAsg = [
-      onSnapshot(query(col, where('to', 'array-contains', me.uid)), s => { A = s.docs.map(plain); fire(); }, err),
-      onSnapshot(query(col, where('from', '==', me.uid)), s => { B = s.docs.map(plain); fire(); }, err),
+      onSnapshot(query(col, where('to', 'array-contains', me.uid)), s => { if (s.metadata.fromCache) return; A = s.docs.map(plain); fire(); }, err),
+      onSnapshot(query(col, where('from', '==', me.uid)), s => { if (s.metadata.fromCache) return; B = s.docs.map(plain); fire(); }, err),
     ];
   },
   stopAssignments() { for (const u of unsubAsg) try { u(); } catch (e) {} unsubAsg = []; },
@@ -257,7 +264,7 @@ const Cloud = {
   watchPrefs(cb, onErr) {
     if (unsubPrefs) { unsubPrefs(); unsubPrefs = null; }
     if (!me) return;
-    unsubPrefs = onSnapshot(doc(db, 'prefs', me.uid), d => cb(d.exists() ? d.data() : null, d.metadata.hasPendingWrites), e => onErr && onErr(errText(e)));
+    unsubPrefs = onSnapshot(doc(db, 'prefs', me.uid), d => { if (d.metadata.fromCache) return; cb(d.exists() ? d.data() : null, d.metadata.hasPendingWrites); }, e => onErr && onErr(errText(e)));
   },
   async savePrefs(p, dev) { await setDoc(doc(db, 'prefs', me.uid), { s: p.s || {}, k: p.k || '', bgs: p.bgs || [], dev: dev || '', at: new Date().toISOString() }); },
   async getBg(h) { const d = await getDoc(doc(db, 'bgimg', me.uid + '_' + h)); return d.exists() ? d.data() : null; },
@@ -284,8 +291,8 @@ const Cloud = {
     if (unsubStock) { unsubStock(); unsubStock = null; }
     if (!me) return;
     const plain = d => ({ id: d.id, ...d.data() }), err = e => onErr && onErr(errText(e));
-    if (me.role === 'admin') { unsubStock = onSnapshot(collection(db, 'stock'), s => cb(s.docs.map(plain)), err); return; }
-    unsubStock = watchMany(collection(db, 'stock'), 'site', mySites(), docs => cb(docs.map(plain)), err);
+    if (me.role === 'admin') { unsubStock = onSnapshot(collection(db, 'stock'), s => cb(s.docs.map(plain), s.metadata.fromCache), err); return; }
+    unsubStock = watchMany(collection(db, 'stock'), 'site', mySites(), (docs, fc) => cb(docs.map(plain), fc), err);
   },
   async stockSave(it, id) {
     if (!me) throw new Error('請先登入');
@@ -366,6 +373,44 @@ const Cloud = {
       writeLog(tx, id, c, { at: new Date().toISOString(), by: me.name || '', op: on ? 'trash' : 'untrash', what: on ? '丟到垃圾桶' : '從垃圾桶救回來', from: t, to: t, note: '' }); });
   },
   async stockPurge(id) { await deleteDoc(doc(db, 'stock', id)); },
+
+  // ───── 管理者的團隊總備份 ─────
+  /** 所有人的清單和所有指派（資料庫規則要允許管理者讀；還沒改規則的話會回報錯誤、其他照樣備份） */
+  async teamDump() {
+    if (!me || me.role !== 'admin') throw new Error('只有管理者可以');
+    const out = { users: [], asg: [], errs: [] }, ts = o => { for (const k of Object.keys(o)) if (o[k] && typeof o[k].toDate === 'function') o[k] = o[k].toDate().toISOString(); return o; };
+    try { out.users = (await getDocs(collection(db, 'userData'))).docs.map(d => ts({ uid: d.id, ...d.data() })); } catch (e) { out.errs.push('個人清單：' + errText(e)); }
+    try { out.asg = (await getDocs(collection(db, 'assignments'))).docs.map(d => ts({ id: d.id, ...d.data() })); } catch (e) { out.errs.push('指派：' + errText(e)); }
+    return out;
+  },
+  async userData(uid) { if (!me || me.role !== 'admin') throw new Error('只有管理者可以'); const s = await getDoc(doc(db, 'userData', uid)); return s.exists() ? s.data() : null; },
+  /** 把備份裡的一件事放回某個人的清單（他的電腦會自動收到）；放完隔幾秒再讀一次確認沒被蓋掉 */
+  async restoreUserTask(uid, task) {
+    if (!me || me.role !== 'admin') throw new Error('只有管理者可以');
+    const ref = doc(db, 'userData', uid), t = { ...JSON.parse(JSON.stringify(task)), mtime: Date.now() };
+    const put = () => runTransaction(db, async tx => {
+      const s = await tx.get(ref); if (!s.exists()) throw new Error('這個人的雲端清單不見了');
+      const d = s.data(), tasks = d.tasks || [];
+      if (tasks.some(x => x.id === t.id)) return false;
+      tx.update(ref, { tasks: [...tasks, t], rev: (d.rev || 0) + 1, updatedAt: serverTimestamp() }); return true;
+    });
+    if (!(await put())) throw new Error('這件事還在他的清單上');
+    for (let i = 0; i < 2; i++) {   // 對方剛好在同一秒存檔的話，可能把它蓋掉：再補一次
+      await new Promise(r => setTimeout(r, 6000));
+      const s = await getDoc(ref); if ((s.data().tasks || []).some(x => x.id === t.id)) return true;
+      await put();
+    }
+    return true;
+  },
+  /** 便籤整張從備份放回去（圖片重新上傳）；還在的話用備份的內容蓋過去（舊內容會留在修改紀錄裡） */
+  async restoreNote(n, imgs) {
+    if (!me || me.role !== 'admin') throw new Error('只有管理者可以');
+    const ids = []; for (const x of imgs || []) ids.push(await Cloud.noteImgPut(n.scope || 'all', x.t, x.d));
+    const cur = await getDoc(doc(db, 'notes', n.id));
+    const body = { title: n.title || '', cond: n.cond || '', cat: n.cat || '其他', tags: n.tags || [], scope: n.scope || 'all', color: n.color || '', imgs: ids };
+    if (cur.exists()) { await Cloud.saveNote(body, n.id); if (cur.data().deleted) await Cloud.trashNote(n.id, false); return n.id; }
+    return await Cloud.saveNote({ ...body, x: n.x != null ? n.x : 40, y: n.y != null ? n.y : 40, rot: n.rot || 0 });
+  },
 
   // ───── 據點便籤（大家共用）─────
   watchNotes(cb, onErr) {

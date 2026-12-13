@@ -18,11 +18,11 @@ function startNotesWatch(){
     const first = !localStorage.getItem('noteNotified');
     for (const n of list) if (noteChanged(n) && nf[n.id] !== n.updated) { nf[n.id] = n.updated; if (!first) api('/api/notify', { title: `✏ ${n.updatedByName} 修改了你的便條`, body: n.title }); }
     try { localStorage.setItem('noteNotified', JSON.stringify(nf)); } catch(e){}
-  }, err => console.warn('便籤：', err));
+  }, err => cloudLost('便籤', err));
 }
-function pushBoard(){
+function pushBoard(cache){
   const m = window.Cloud && Cloud.current(); if (!m) return;
-  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', job:m.job||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], fresh: [...NT.fresh], cats: STKCAT });
+  api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', job:m.job||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], cache: !!cache, fresh: [...NT.fresh], cats: STKCAT });
 }
 // 庫存表：聽雲端，交給主程式（提醒到期）和白板
 let STK = [];
@@ -30,14 +30,15 @@ let STKCAT = null, unsubCat = null;
 function startStockWatch(){
   if (!(window.Cloud && Cloud.current())) return;
   if (!unsubCat) unsubCat = Cloud.watchStockCats(c => { STKCAT = c; pushBoard(); });
-  Cloud.watchStock(list => {
-    STK = list; STKOK = true;
+  Cloud.watchStock((list, fromCache) => {
+    STK = list; STKOK = true; healOk();
+    if (fromCache) { pushBoard(true); return; }   // 先顯示這台暫存的；雲端的到了才自動扣、提醒、清垃圾桶
     Cloud.autoPlans(list);
     const cut = Date.now() - 30*864e5;
     for (const it of list) if (it.deleted && it.deletedAt && new Date(it.deletedAt).getTime() < cut) Cloud.stockPurge(it.id).catch(()=>{});
     pushBoard();
     stockHousekeep(list);
-  }, err => console.warn('庫存：', err));
+  }, err => cloudLost('庫存', err));
 }
 /* 管理者一天一次：舊版塞在品項裡的紀錄搬出去（只做一次）、刪掉 14 天以前的異動紀錄 */
 async function stockHousekeep(list){
