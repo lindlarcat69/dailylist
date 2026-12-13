@@ -85,6 +85,7 @@ function todayItems(U) {
   // 別人指派給我的
   for (const a of ASG || []) {
     const t = a.task || {}, mine = (a.st || {})[me.uid] || {}, id = 'as_' + a.id;
+    if (mine.plan) continue;   // 已經在電腦上排進自己的日常
     let occ = null, label = '';
     if (t.freq === 'once') { const dd = s2d(t.date); if (!dd) continue; occ = t.date;
       const ap = t.appearDays != null && t.appearDays !== '' ? +t.appearDays : null;
@@ -493,7 +494,7 @@ function sentHtml() {
     .sort((a, b) => (a.task.date || '').localeCompare(b.task.date || ''));
   if (!list.length) return '';
   return `<h2>📤 寄給別人的（${list.length}）</h2>` + list.map(a => { const occ = a.task.date;
-    const ppl = (a.to || []).map(u => { const ok = (((a.st || {})[u] || {})[occ] || {}).s === 'done', late = !ok && (occ < td || (occ === td && a.task.due && `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}` > a.task.due));
+    const ppl = (a.to || []).map(u => { if (((a.st || {})[u] || {}).plan) return `<span class="pp ok">🔁 ${esc((a.toNames || {})[u] || '?')}</span>`; const ok = (((a.st || {})[u] || {})[occ] || {}).s === 'done', late = !ok && (occ < td || (occ === td && a.task.due && `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}` > a.task.due));
       return `<span class="pp ${ok ? 'ok' : late ? 'late' : ''}">${ok ? '✓' : late ? '⚠' : '⏳'} ${esc((a.toNames || {})[u] || '?')}</span>`; }).join('');
     return `<div class="row sent"><div class="tx"><span class="nm">${esc(a.task.name)}</span><small>${occ === td ? '今天' : mdw(s2d(occ))}${a.task.due ? `・${a.task.due} 前` : ''}</small><div class="ppl">${ppl}</div></div>
       <button class="ghost sm" data-unsend="${a.id}">收回</button></div>`; }).join('');

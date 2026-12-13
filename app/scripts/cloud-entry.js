@@ -374,6 +374,11 @@ const Cloud = {
   },
   async stockPurge(id) { await deleteDoc(doc(db, 'stock', id)); },
 
+  /** 把別人指派給我的事排進自己的日常：告訴指派的人排成什麼，這筆指派就收起來 */
+  async asgPlan(id, label) {
+    if (!me) throw new Error('請先登入');
+    await updateDoc(doc(db, 'assignments', id), new FieldPath('st', me.uid, 'plan'), { label: String(label || ''), at: new Date().toISOString() });
+  },
   // ───── 管理者的團隊總備份 ─────
   /** 所有人的清單和所有指派（資料庫規則要允許管理者讀；還沒改規則的話會回報錯誤、其他照樣備份） */
   async teamDump() {

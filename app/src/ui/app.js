@@ -222,16 +222,16 @@ function openAssign(){
 }
 function drawAssign(){
   const list = S.sent||[], box=$('#asgBody'); if (!box) return;
-  const st = { done:'✓', wait:'⏳', late:'⚠' };
-  box.innerHTML = (list.length ? list.map(a=>{ const late=a.people.some(p=>p.state==='late'), dn=a.people.filter(p=>p.state==='done').length;
+  const st = { done:'✓', wait:'⏳', late:'⚠', plan:'🔁' };
+  box.innerHTML = (list.length ? list.map(a=>{ const late=a.people.some(p=>p.state==='late'), dn=a.people.filter(p=>p.state==='done'||p.state==='plan').length;
     return `<div class="asc ${late?'late':''}"><div class="an">${esc(a.name)}</div>
       <div class="hint">${esc(a.freq)}${a.remind?`　⏰ ${a.remind==='day'?'當天':esc(a.remind)}`:''}${a.due?`　截止 ${esc(a.due)}`:''}</div>
       ${a.last?`<div class="hint">${esc(a.lastLabel)}：完成 ${dn}/${a.people.length}${a.next?`　下一次 ${esc(a.next)}`:''}</div>
-      <div class="ppl">${a.people.map(p=>`<span class="pp ${p.state}" title="${p.state==='done'?esc(p.at)+' 完成':p.state==='late'?'逾時還沒完成':'還沒完成'}">${st[p.state]} ${esc(p.name)}${p.state==='done'&&p.at?` <small>${esc(p.at.split(' ')[1]||'')}</small>`:''}</span>`).join('')}</div>`
+      <div class="ppl">${a.people.map(p=>`<span class="pp ${p.state}" title="${p.state==='done'?esc(p.at)+' 完成':p.state==='plan'?'排進他自己的日常：'+esc(p.at):p.state==='late'?'逾時還沒完成':'還沒完成'}">${st[p.state]} ${esc(p.name)}${p.state==='done'&&p.at?` <small>${esc(p.at.split(' ')[1]||'')}</small>`:''}${p.state==='plan'?` <small>排進日常：${esc(p.at)}</small>`:''}</span>`).join('')}</div>`
       : `<div class="hint">還沒到時間${a.next?`，第一次是 ${esc(a.next)}`:''}</div><div class="ppl">${a.people.map(p=>`<span class="pp">${esc(p.name)}</span>`).join('')}</div>`}
       <div class="acts"><button class="sb" data-ae="${a.id}">修改</button><button class="sb" data-ad="${a.id}" style="color:#8A2F17">刪除</button></div></div>`; }).join('')
     : `<div class="hint" style="text-align:center;padding:18px 0">還沒有指派任何任務。<br>按下面「＋ 指派新任務」，或在新增任務時選「👥 指派給別人」。</div>`)
-    + `<div class="hint">✓ 完成　⏳ 還沒做　⚠ 過了截止時間還沒做。指派給你的任務，會直接出現在你的清單裡，標著 👤 和指派人的名字。</div>`;
+    + `<div class="hint">✓ 完成　⏳ 還沒做　⚠ 過了截止時間還沒做　🔁 他排進自己的日常了。指派給你的任務，會直接出現在你的清單裡，標著 👤 和指派人的名字。</div>`;
   box.querySelectorAll('[data-ae]').forEach(b=>b.onclick=()=>{ const a=list.find(x=>x.id===b.dataset.ae); if(!a) return;
     openEditor({ ...blankTask(), ...a.task, id:'', _asgId:a.id, _to:[...a.to] }); loadMembers(); });
   box.querySelectorAll('[data-ad]').forEach(b=>b.onclick=async()=>{

@@ -63,7 +63,7 @@ function taskHtml(it, sec){
       ${it.action?`<button class="go" data-a="open">打開</button>`:''}</div>
     <div class="fold"><div class="fi"><div class="more">
       ${it.note?`<div class="note">${esc(it.note)}</div>`:''}
-      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}${it.quick&&!it.done?'<button class="sb pri" data-a="promote">📋 轉成任務</button>':''}${it.quick&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="share">📌 分享成便籤</button>':''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
+      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}${it.quick&&!it.done?'<button class="sb pri" data-a="promote">📋 轉成任務</button>':''}${it.quick&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="share">📌 分享成便籤</button>':''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg&&!it.self&&!it.done&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="toDaily" title="變成你自己的日常任務，指派的人會收到你排成什麼">🔁 排進我的日常</button>':''}${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
     </div></div></div></div>`;
 }
 $('#list').addEventListener('click', async e => {
@@ -98,6 +98,7 @@ $('#list').addEventListener('click', async e => {
   if (a==='edit') openEditor(S.tasks.find(x=>x.id===id));
   if (a==='share') openBoard({ title: it.name });
   if (a==='promote') toTask(id);
+  if (a==='toDaily') asgToDaily(it, id);
   if (a==='snooze') openSnooze(it);
 });
 /* 便利貼 → 正式任務：同一件事改成有日期、會重複或有提醒的任務（用一句話新增的規則或 AI 先幫忙填） */
@@ -231,7 +232,7 @@ function drawEditor(){
   const canAsg = !!(window.Cloud && Cloud.current() && S.cloud && S.cloud.uid);
   const asgOn = Array.isArray(e._to);
   let who = '';
-  if (canAsg && (!e.id || e._asgId)) {
+  if (canAsg && (!e.id || e._asgId) && !e._fromAsg) {
     who = `<div class="who"><span class="lab" style="margin:0">誰要做</span>
       <div class="seg" id="edWho"><button data-who="me" class="${asgOn?'':'on'}">我自己</button><button data-who="asg" class="${asgOn?'on':''}">👥 指派給別人</button></div>`;
     if (asgOn) {
@@ -246,7 +247,8 @@ function drawEditor(){
     }
     who += `</div>`;
   }
-  box.innerHTML = qa + who + `
+  const fromAsg = e._fromAsg ? `<div class="hint" style="background:#FFF6DA;border-radius:10px;padding:8px 10px">👤 這是 ${esc(e._fromName||'別人')} 指派給你的。選好多久做一次、幾點提醒，按儲存後會變成你自己的任務；${esc(e._fromName||'他')}會收到你排成什麼，原本那筆指派就收起來。</div>` : '';
+  box.innerHTML = fromAsg + qa + who + `
     <div><span class="lab">任務名稱</span><input class="inp" id="edName" value="${esc(e.name)}" placeholder="例如：日食材比對"></div>
     <div><span class="lab">多久做一次</span><div class="seg" id="edFreq">${FREQS.map(([k,l])=>`<button data-f="${k}" class="${e.freq===k?'on':''}">${l}</button>`).join('')}</div></div>
     ${freqExtra}
@@ -359,7 +361,7 @@ async function saveEditor(){
   if (e.freq==='once' && !e.date){ toast('請選期限',true); return; }
   if (e.action.mode==='pattern' && !e.action.pattern){ toast('請先選一個範例檔',true); return; }
   e.name=e.name.trim();
-  const out = {...e}; delete out._qa; delete out._qaMsg; delete out._tip;
+  const out = {...e}; delete out._qa; delete out._qaMsg; delete out._tip; delete out._fromAsg; delete out._fromName;
   if (Array.isArray(e._to)){
     if (!e._to.length){ toast('請選要指派給誰',true); return; }
     const names = {}; for (const u of e._to){ const m=(MEMBERS.list||[]).find(x=>x.uid===u); names[u] = m ? m.name : '?'; }
@@ -371,7 +373,20 @@ async function saveEditor(){
     return;
   }
   const r = await api('/api/task',{task:out}); if (r && r.ok===false){ toast(r.msg||'沒存到',true); return; }
-  closeSheet(); toast('已儲存'); load();
+  closeSheet();
+  if (e._fromAsg){   // 從別人的指派排進自己的日常：告訴指派的人，那筆指派就收起來
+    try { const { label } = await api('/api/task/planLabel',{ id:r.id }); await Cloud.asgPlan(e._fromAsg, label); toast(`排好了，${e._fromName||'指派的人'}會收到你排成「${label}」`); }
+    catch(err){ toast('自己的任務存好了，但沒通知到指派的人：'+(err.message||err), true); }
+  } else toast('已儲存');
+  load();
+}
+/* 👤 別人指派給我的 → 排進我自己的日常（他會收到我排成什麼） */
+function asgToDaily(it, id){
+  openEditor(null);
+  Object.assign(ED, { name: it.name, note: it.note||'', remind: it.remind||'', due: it.due||'', freq: 'daily', days: [0,1,2,3,4],
+    _fromAsg: String(id).replace(/^as_/, ''), _fromName: it.from || '' });
+  $('#shT').textContent = '排進我的日常';
+  drawEditor();
 }
 
 /* ── 選日期再打開 ── */

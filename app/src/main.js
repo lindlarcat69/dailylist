@@ -695,7 +695,8 @@ function infoCard(tag, name, label, sk) {
 function buildAsg() {
   const c = D.asgCache || {}, uid = D.cloud && D.cloud.uid;
   if (!uid || c.uid !== uid) { ASG = []; SENT = []; return; }
-  ASG = (c.toMe || []).map(a => ({ days: [], monthday: 1, interval: 1, ...a.task, id: 'as_' + a.id, asg: a.id, fromName: a.fromName || '',
+  // 排進自己日常的那筆指派就收起來
+  ASG = (c.toMe || []).filter(a => !(((a.st || {})[uid] || {}).plan)).map(a => ({ days: [], monthday: 1, interval: 1, ...a.task, id: 'as_' + a.id, asg: a.id, fromName: a.fromName || '',
     self: a.from === uid, created: (a.task && a.task.created) || (a.created || '').slice(0, 10) || d2s(today()), action: blankAction() }));
   SENT = c.sent || [];
 }
@@ -712,13 +713,14 @@ function sentView() {
   return SENT.map(a => {
     const t = a.task || {}, { last, next } = asgOccs(t, d), due = hm2min(t.due);
     const people = (a.to || []).map(u => {
-      const s = ((a.st || {})[u] || {})[last];
+      const s = ((a.st || {})[u] || {})[last], pl = ((a.st || {})[u] || {}).plan;
+      if (pl) return { uid: u, name: (a.toNames || {})[u] || '?', state: 'plan', at: pl.label || '' };   // 他排進自己的日常了
       let state = 'wait';
       if (s && s.s === 'done') state = 'done';
       else if (last && (last < ds || (last === ds && due != null && nowMin > due))) state = 'late';
       const at = s && s.at ? new Date(s.at) : null;
       return { uid: u, name: (a.toNames || {})[u] || '?', state, at: at ? `${md(at)} ${pad(at.getHours())}:${pad(at.getMinutes())}` : '' };
-    }).sort((x, y) => ['late', 'wait', 'done'].indexOf(x.state) - ['late', 'wait', 'done'].indexOf(y.state));
+    }).sort((x, y) => ['late', 'wait', 'done', 'plan'].indexOf(x.state) - ['late', 'wait', 'done', 'plan'].indexOf(y.state));
     return { id: a.id, name: t.name || '', freq: freqLabel(t), remind: t.remind || '', due: t.due || '', note: t.note || '',
       last: last || '', lastLabel: last ? (last === ds ? '今天' : mdw(s2d(last))) : '', next: next ? mdw(s2d(next)) : '', people, task: t, to: a.to || [], toNames: a.toNames || {} };
   }).sort((x, y) => (y.people.some(p => p.state === 'late') - x.people.some(p => p.state === 'late')) || (x.last < y.last ? 1 : -1));
@@ -735,7 +737,7 @@ function watchSent(d, nowMin) {
     const late = [];
     for (const u of a.to || []) {
       if (u === uid) continue;
-      const s = ((a.st || {})[u] || {})[ds]; if (s && s.s === 'done') continue;
+      const s = ((a.st || {})[u] || {})[ds]; if ((s && s.s === 'done') || ((a.st || {})[u] || {}).plan) continue;
       const k = `${a.id}|${u}|${ds}`; if (D.asgWarned[k]) continue;
       D.asgWarned[k] = 1; changed = true;
       if (wasSeen('late|' + k)) continue; markSeen('late|' + k);
@@ -775,6 +777,8 @@ function asgSync(b) {
       if (u === uid) continue;
       for (const [occ, v] of Object.entries(m || {})) if (v && v.s === 'done' && !(((old.st || {})[u] || {})[occ] || {}).s)
         infoCard(`✓ ${(a.toNames || {})[u] || '?'} 完成了`, (a.task || {}).name || '', v.at ? `${md(new Date(v.at))} ${pad(new Date(v.at).getHours())}:${pad(new Date(v.at).getMinutes())} 打勾` : '', `fin|${a.id}|${u}|${occ}`);
+      const pl = (m || {}).plan;
+      if (pl && !(((old.st || {})[u] || {}).plan)) infoCard(`🔁 ${(a.toNames || {})[u] || '?'} 排進日常了`, (a.task || {}).name || '', pl.label || '', `plan|${a.id}|${u}`);
     }
   }
   applying = true; try { save(); } finally { applying = false; }
@@ -1273,6 +1277,9 @@ const API = {
   'ai/guideClose'() { if (guideWin) guideWin.close(); return { ok: true }; },
   seen(b) { S().seenVersion = b.v || VERSION; applying = true; try { save(); } finally { applying = false; } return { ok: true }; },
   'asg/sync'(b) { return asgSync(b); },
+  'task/planLabel'(b) { const t = D.tasks.find(x => x.id === b.id); if (!t) return { label: '' };
+    const r = t.remind === 'day' ? '當天提醒' : t.remind ? t.remind + ' 提醒' : '';
+    return { label: [freqLabel(t), r, t.due ? t.due + ' 前' : ''].filter(Boolean).join('，') }; },
   /* 🏖 請假交接：那幾天自己清單上要做的事（給代理人） */
   'leave/preview'(b) {
     const a = s2d(b.from), z = s2d(b.to || b.from); if (!a || !z) return { items: [] };
