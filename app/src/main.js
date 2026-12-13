@@ -499,7 +499,14 @@ function tabDrag(on) {
 }
 function requestQuit() {
   if (shouldBlock() && requestSwipe('close')) return { asked: true };
-  setTimeout(reallyQuit, 700); return { asked: false };
+  quitSoon(); return { asked: false };
+}
+// 關掉前先讓畫面收尾（管理者會再做一次團隊總備份，跟上一份一樣就不存）；最多等 8 秒
+let quitT = null, quitAt = 0;
+function quitSoon() {
+  if (quitT) return; quitAt = Date.now();
+  send({ kind: 'beforeQuit' });
+  quitT = setTimeout(reallyQuit, 8000);
 }
 function reallyQuit() {
   quitting = true;
@@ -1252,7 +1259,7 @@ const API = {
     const mode = b.mode || SWIPE.mode;
     if (b.date === d2s(today())) APPROVED = d2s(today());
     SWIPE = { mode: null };
-    if (mode === 'close') setTimeout(reallyQuit, 350);
+    if (mode === 'close') quitSoon();
     return { ok: true, mode };
   },
   async 'ai/parse'(b) {
@@ -1521,6 +1528,7 @@ const API = {
   },
   'teambk/folder'() { const dir = TEAMBK(); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
   'backup/folder'() { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
+  'quit/ready'() { if (quitT) { clearTimeout(quitT); quitT = setTimeout(reallyQuit, Math.max(300, 700 - (Date.now() - quitAt))); } return { ok: true }; },
   'log'(b) { logError(String(b.m || '').slice(0, 300)); return { ok: true }; },
   'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}`, today: todaySummary() }, errs: ERRQ.slice().reverse() }; },
   'health/ack'(b) { ERRQ.splice(0, Math.min(+b.n || 0, ERRQ.length)); return { ok: true }; },

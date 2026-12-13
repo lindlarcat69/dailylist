@@ -88,7 +88,7 @@ function healthSoon(){ clearTimeout(healthS); healthS = setTimeout(()=>reportHea
 async function reportHealth(){
   clearTimeout(healthT); healthT = setTimeout(reportHealth, 10*60*1000);
   autoBackup();
-  teamBackup().catch(e=>console.warn('團隊備份：', e));   // 管理者一天一份
+  teamBackup().catch(e=>console.warn('團隊備份：', e));   // 管理者：3 小時內備過就跳過
   if (!window.Cloud || !Cloud.current()) return;
   try { const h = await api('/api/health/get');
     try { h.info.bg = await Cloud.myBgBytes(); } catch(e){}
@@ -325,6 +325,10 @@ async function drawMembers(){
 
 window.dl.onEvent(async e => {
   if (e.kind==='syncNeeded') pushNow();
+  if (e.kind==='beforeQuit') (async()=>{   // 要關掉了：管理者再備份一次（最多等 7 秒），然後告訴主程式可以關了
+    try { await Promise.race([teamBackup(true), new Promise(r=>setTimeout(r,7000))]); } catch(err){}
+    api('/api/quit/ready');
+  })();
   if (e.kind==='wake' && window.Cloud && Cloud.current() && CS.started) healSoon(15000);   // 電腦睡醒：把雲端的線全部重接一次
   if (e.kind==='boardWant') pushBoard();
   if (e.kind==='prefsDirty') pushPrefs();

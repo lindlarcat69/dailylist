@@ -546,8 +546,7 @@ async function drop(p, x, y){
     // 複製一份到別的白板（原本的回到原位）
     const to = tab.dataset.b; ui.drag = null; draw();
     try {
-      const idx = live().filter(q => q.scope === to).length;
-      const s = freeSpot(to, idx);
+      const s = freeSpot(to);
       const imgs = (n.imgs || []).length ? await rpc('noteImgCopy', n.imgs, to) : [];
       await rpc('saveNote', { title: n.title, cond: n.cond, cat: n.cat, tags: n.tags || [], scope: to, color: n.color || '', imgs, x: s.x, y: s.y, rot: s.rot, copyFrom: n.id });
       toast(`已複製一份到「${boardName(to)}」，標籤也一起帶過去了`);
@@ -563,10 +562,11 @@ async function drop(p, x, y){
   POS[n.id] = { x: nx, y: ny, rot }; n.z = Date.now(); ui.drag = null; draw();
   try { await rpc('moveNote', n.id, nx, ny, rot); } catch (e) { toast('位置沒存到：' + e.message, true); }
 }
-function freeSpot(board, idx){
+// 找一個不會蓋到別張便條的空位（離 near 最近；沒給 near 就從左上角找起）
+function freeSpot(board, near){
   const used = live().filter(q => q.scope === board).map((q, i) => posOf(q, i));
-  for (let i = 0; i < 200; i++) { const s = slot(i); if (!used.some(u => Math.abs(u.x - s.x) < 120 && Math.abs(u.y - s.y) < 110)) return { ...s, rot: Math.round(Math.random() * 40 - 20) / 10 }; }
-  return { ...slot(idx), rot: 0 };
+  const p = SL.findSpot(used, near || { x: 40, y: 44 }, { W, nw: NW, nh: NH });
+  return { ...p, rot: Math.round(Math.random() * 40 - 20) / 10 };
 }
 // 揉成紙團，丟進垃圾桶
 async function crumple(el, n){
@@ -1064,9 +1064,9 @@ function openEditor(n){
     const b = $('#eGo'); b.disabled = true; b.textContent = '送出中…';
     try {
       if (!n.id) {
-        // 新便條：貼在現在看得到的地方
-        const w = $('#wrap'), cx = (w.clientWidth / 2) / ui.k - NW / 2 + (Math.random() * 160 - 80), cy = (w.scrollTop + w.clientHeight / 2) / ui.k - NH / 2 + (Math.random() * 80 - 40);
-        Object.assign(E, { x: Math.max(20, Math.min(W - NW - 20, cx)), y: Math.max(20, cy), rot: Math.round(Math.random() * 50 - 25) / 10 });
+        // 新便條：貼在現在看得到的地方，找最近的空位（不會蓋到別人的便條，大家不用按一鍵整理才看得到）
+        const w = $('#wrap'), cx = (w.clientWidth / 2) / ui.k - NW / 2, cy = (w.scrollTop + w.clientHeight / 2) / ui.k - NH / 2;
+        Object.assign(E, freeSpot(E.scope, { x: cx, y: cy }));
       }
       // 圖片：先傳新的；換白板的話舊圖要複製一份到新白板（不然那邊的人看不到）
       if (IM.add.length) b.textContent = `上傳圖片 0/${IM.add.length}…`;
@@ -1076,6 +1076,8 @@ function openEditor(n){
       for (const x of IM.add) { added.push(await rpc('noteImgPut', E.scope, x.t, x.d)); IMG.set(added[added.length - 1], x.t); FULL.set(added[added.length - 1], x.d); b.textContent = `上傳圖片 ${added.length}/${IM.add.length}…`; }
       E.imgs = [...keep, ...added];
       await rpc('saveNote', E, n.id || undefined);
+      if (!n.id) { const w = $('#wrap'), top = E.y * ui.k, bot = (E.y + NH) * ui.k;   // 空位不在畫面裡：捲過去讓人看到貼在哪
+        if (top < w.scrollTop || bot > w.scrollTop + w.clientHeight) w.scrollTo({ top: Math.max(0, top - 60), behavior: 'smooth' }); }
       for (const i of (n.imgs || [])) if (E.scope !== n.scope || !E.imgs.includes(i)) rpc('noteImgDel', i).catch(() => {});
       if (E.scope !== ui.board) { ui.board = E.scope; drawTop(); }
       closePop(); toast(!n.id ? '貼好了！' : n.author === (B.me||{}).uid ? '已儲存' : `改好了，已通知 ${n.authorName || '寫的人'}`);

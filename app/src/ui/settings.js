@@ -20,14 +20,14 @@ async function autoBackup(){
 }
 setTimeout(autoBackup, 90*1000); setInterval(autoBackup, 3*3600*1000);   // 沒登入的也會備份自己的清單
 let BKV = null;   // 正在看的那份備份
-/* ── 🗂 團隊總備份（只有管理者）：每天一份，跟昨天一樣就不存，留 30 天 ──
+/* ── 🗂 團隊總備份（只有管理者）：打開時、之後每 3 小時、關掉前各備一次，跟上一份一樣就不存，留 30 天 ──
    庫存、便籤本來就在管理者這台（0 次讀取）；每個人的清單、指派、成員一天讀一次；圖片每張只下載一次 */
 let TBV = null, TBK = 'n';
 async function teamBackup(force){
   const c = window.Cloud && Cloud.current();
   if (!c || c.role!=='admin') return { ok:false, msg:'只有管理者可以' };
   if (!(NT.loaded && STKOK)) return { ok:false, msg:'雲端資料還沒讀進來，等一下再試' };
-  if (!force && localStorage.getItem('teamBk') === todayStr()) return { ok:true, skip:true };
+  if (!force && Date.now() - (+localStorage.getItem('teamBkAt') || 0) < 3*3600e3) return { ok:true, skip:true };   // 3 小時內備過了
   const dump = await Cloud.teamDump();
   let members = []; try { members = await Cloud.listMembers(); } catch(e){ dump.errs.push('成員：'+e.message); }
   const owner = new Map(); for (const n of NT.list) for (const i of (n.imgs||[])) owner.set(i, n.scope);
@@ -35,7 +35,7 @@ async function teamBackup(force){
   for (const id of need) { try { const t = await Cloud.noteImgGet(id,false), d = await Cloud.noteImgGet(id,true);
     if (t || d) await api('/api/teambk/putImg', { id, t, d, scope: owner.get(id) }); } catch(e){} }
   const r = await api('/api/teambk/save', { notes:NT.list, stock:STK, members, users:dump.users, asg:dump.asg, cats:STKCAT, by:c.name||'', errs:dump.errs });
-  if (r.ok) localStorage.setItem('teamBk', todayStr());
+  if (r.ok) localStorage.setItem('teamBkAt', String(Date.now()));
   if (dump.errs.length) api('/api/log', { m:'團隊備份：'+dump.errs.join('；') });
   return { ...r, errs: dump.errs };
 }
@@ -43,7 +43,7 @@ async function drawTeamBk(){
   const box = $('#tbBox'); if (!box) return;
   const st = await api('/api/teambk/status');
   const fmt = f => f.name.replace(/^團隊備份-|\.json\.gz$/g,'').replace(/-(\d\d)(\d\d)$/,' $1:$2');
-  box.innerHTML = `<div class="hint">每天自動把全團隊的庫存、便籤（含圖片）、每個人的清單、指派存一份在這台電腦，跟上一份一樣就不多存，留 30 天。雲端自動清掉的東西（垃圾桶、舊紀錄），這裡照樣留到放滿 30 天。</div>
+  box.innerHTML = `<div class="hint">自動把全團隊的庫存、便籤（含圖片）、每個人的清單、指派存一份在這台電腦：打開程式時、之後每 3 小時、關掉程式前各一次，跟上一份一樣就不多存，留 30 天。雲端自動清掉的東西（垃圾桶、舊紀錄），這裡照樣留到放滿 30 天。</div>
     <div class="set"><div>上次備份<small>${esc(st.last?agoText(st.last):'還沒備份過')}・${st.files.length} 份・圖片 ${st.imgs} 張</small></div><button class="mini pri" id="tbNow">現在備份</button></div>
     <button class="mini" id="tbDir">打開團隊備份資料夾</button>
     ${st.files.length?`<span class="lab" style="margin:4px 0 0">從團隊備份找回</span>

@@ -96,3 +96,26 @@ test('資料格式相容碼沒被改壞', () => {
   assert.equal(SL.credit(), '© 2026 黃杰');
   assert.equal(SL.fmtInfo().length, 4);
 });
+
+test('白板新便條找空位：空的就放在想放的地方', () => {
+  assert.deepEqual(SL.findSpot([], { x: 300, y: 200 }), { x: 300, y: 200 });
+});
+test('白板新便條找空位：想放的地方有便條，就找最近不會疊到的位置', () => {
+  const rects = [{ x: 300, y: 200 }];
+  const p = SL.findSpot(rects, { x: 300, y: 200 });
+  const ov = r => Math.max(0, Math.min(p.x + 224, r.x + 224) - Math.max(p.x, r.x)) * Math.max(0, Math.min(p.y + 232, r.y + 232) - Math.max(p.y, r.y));
+  assert.equal(ov(rects[0]), 0);
+  assert.ok(Math.hypot(p.x - 300, p.y - 200) < 300, '要在附近，不要跑很遠');
+});
+test('白板新便條找空位：一整排都滿了也找得到空位，不會超出白板寬度', () => {
+  const rects = []; for (let x = 20; x < 1400 - 224; x += 236) rects.push({ x, y: 200 });
+  const p = SL.findSpot(rects, { x: 500, y: 200 });
+  assert.ok(p.x >= 20 && p.x <= 1400 - 224 - 20);
+  for (const r of rects) assert.ok(Math.abs(p.y - r.y) >= 232 || Math.abs(p.x - r.x) >= 224);
+});
+test('白板新便條找空位：10 個人在同一個地方各貼一張，全部都不會疊到', () => {
+  const rects = [];
+  for (let i = 0; i < 10; i++) rects.push(SL.findSpot(rects, { x: 500, y: 300 }));
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++)
+    assert.ok(Math.abs(rects[i].x - rects[j].x) >= 224 || Math.abs(rects[i].y - rects[j].y) >= 232, `${i} 和 ${j} 疊到了`);
+});

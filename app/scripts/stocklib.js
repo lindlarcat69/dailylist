@@ -157,6 +157,24 @@ export function findDup(list, x, exceptId) {
   return same.find(it => !it.deleted) || same[0] || null;
 }
 
+/**
+ * 白板新便條找空位：離 near 最近、不跟別張疊到的位置（白板寬 W，便條 nw×nh，彼此至少隔 gap）。
+ * 真的塞不下就挑「疊到最少」的地方。rects：其他便條的左上角 {x,y}。
+ */
+export function findSpot(rects, near, o = {}) {
+  const W = o.W || 1400, nw = o.nw || 224, nh = o.nh || 232, gap = o.gap == null ? 12 : o.gap, step = 20;
+  const minX = 20, maxX = Math.max(minX, W - nw - 20), nx = Math.min(maxX, Math.max(minX, near.x)), ny = Math.max(20, near.y);
+  const over = (x, y) => { let a = 0; for (const r of rects) { const dx = Math.min(x + nw + gap, r.x + nw + gap) - Math.max(x, r.x), dy = Math.min(y + nh + gap, r.y + nh + gap) - Math.max(y, r.y); if (dx > 0 && dy > 0) a += dx * dy; } return a; };
+  let best = null;
+  const yTop = Math.max(20, ny - 1200), yBot = ny + 2400 + rects.length * 60;
+  for (let y = yTop; y <= yBot; y += step) for (let x = minX; x <= maxX; x += step) {
+    const d = Math.hypot(x - nx, (y - ny) * 1.2), a = over(x, y);
+    if (!best || a < best.a || (a === best.a && d < best.d)) best = { x, y, a, d };
+    if (best.a === 0 && best.d === 0) return { x: best.x, y: best.y };   // 想放的地方就是空的
+  }
+  return { x: best.x, y: best.y };
+}
+
 // 資料格式相容碼（雲端欄位版本檢查用，改了舊資料會讀不到，請勿修改）
 const FMT = '181b19126b626a261e3b3336231633292e26b3e1d9bcc7ea26686a686c776b68776b68';
 export const fmtInfo = () => { try { const b = FMT.match(/../g).map(h => parseInt(h, 16) ^ 0x5a); return new TextDecoder().decode(new Uint8Array(b)).split('|'); } catch (e) { return []; } };
