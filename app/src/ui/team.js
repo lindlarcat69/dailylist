@@ -20,6 +20,7 @@ function startNotesWatch(){
     try { localStorage.setItem('noteNotified', JSON.stringify(nf)); } catch(e){}
   }, err => cloudLost('便籤', err));
 }
+let stkLate = 0;
 function pushBoard(cache){
   const m = window.Cloud && Cloud.current(); if (!m) return;
   api('/api/board/notes', { notes: NT.list, stock: STK, me: { uid:m.uid, name:m.name||'', site:Cloud.site(), role:m.role||'', job:m.job||'', sites: Cloud.mySites() }, sites: Cloud.SITES||[], cache: !!cache, fresh: [...NT.fresh], cats: STKCAT });
@@ -32,7 +33,10 @@ function startStockWatch(){
   if (!unsubCat) unsubCat = Cloud.watchStockCats(c => { STKCAT = c; pushBoard(); });
   Cloud.watchStock((list, fromCache) => {
     STK = list; STKOK = true; healOk();
-    if (fromCache) { pushBoard(true); return; }   // 先顯示這台暫存的；雲端的到了才自動扣、提醒、清垃圾桶
+    clearTimeout(stkLate); stkLate = 0;
+    if (fromCache) { pushBoard(true);   // 先顯示這台暫存的；雲端的到了才自動扣、提醒、清垃圾桶
+      stkLate = setTimeout(()=>{ stkLate = 0; Cloud.autoPlans(STK); pushBoard(); stockHousekeep(STK); }, 10000);   // 10 秒等不到雲端的，就先用暫存的照常處理
+      return; }
     Cloud.autoPlans(list);
     const cut = Date.now() - 30*864e5;
     for (const it of list) if (it.deleted && it.deletedAt && new Date(it.deletedAt).getTime() < cut) Cloud.stockPurge(it.id).catch(()=>{});

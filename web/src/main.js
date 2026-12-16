@@ -3,7 +3,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence,
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { initializeFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc, getDocs, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { initializeFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc, getDocs, getDocsFromCache, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import * as SL from '../../app/scripts/stocklib.js';
 
 const CONFIG = {
@@ -451,13 +451,19 @@ async function addInbox() {
   catch (e) { SEND.text = keep; const el = $('#adT'); if (el) el.value = keep; toast('沒存到：' + (e.code || e.message), true); }
   const b = $('#adGo'); if (b) b.disabled = false;
 }
+// 寄給誰的名單：登入後就先在背景準備；手機上有上次的名單就先用（馬上出來），同時跟雲端更新
+let membersP = null;
+const sortMembers = docs => { const order = ['林口', '崇光', '青山', '成功', '蘆洲', '新埔', '其他'];
+  return docs.map(d => ({ uid: d.id, ...d.data() })).filter(m => m.active !== false)
+    .sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site) || String(a.name).localeCompare(String(b.name), 'zh-Hant')); };
 async function loadMembers() {
   if (MEMBERS) return MEMBERS;
-  const qs = await getDocs(collection(db, 'members'));
-  const order = ['林口', '崇光', '青山', '成功', '蘆洲', '新埔', '其他'];
-  MEMBERS = qs.docs.map(d => ({ uid: d.id, ...d.data() })).filter(m => m.active !== false)
-    .sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site) || String(a.name).localeCompare(String(b.name), 'zh-Hant'));
-  return MEMBERS;
+  if (!membersP) membersP = (async () => {
+    const fresh = getDocs(collection(db, 'members')).then(qs => (MEMBERS = sortMembers(qs.docs))).finally(() => { membersP = null; });
+    try { const c = await getDocsFromCache(collection(db, 'members')); if (c.size) { MEMBERS = sortMembers(c.docs); fresh.catch(() => {}); return MEMBERS; } } catch (e) {}
+    return await fresh;
+  })();
+  return membersP;
 }
 async function pickPeople() {
   const m = $('#sheet');
@@ -580,6 +586,7 @@ onAuthStateChanged(auth, async u => {
   unsubAsg = onSnapshot(query(collection(db, 'assignments'), where('to', 'array-contains', u.uid)),
     s => { ASG = s.docs.map(x => ({ id: x.id, ...x.data() })); if (U) render(); }, () => {});
   watchStock();
+  loadMembers().catch(() => {});   // 先在背景準備「寄給其他人」的名單
   unsubSent = onSnapshot(query(collection(db, 'assignments'), where('from', '==', u.uid)),
     s => { SENT = s.docs.map(x => ({ id: x.id, ...x.data() })); if (U && PAGE === 'today') render(); }, () => {});
 });

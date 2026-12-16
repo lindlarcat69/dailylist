@@ -36,6 +36,9 @@ const auth = getAuth(app);
 // 登出時會清掉（換人登入不會看到上一個人的資料）
 try { if (localStorage.getItem('fsWipe')) { localStorage.removeItem('fsWipe'); indexedDB.deleteDatabase(`firestore/[DEFAULT]/${CONFIG.projectId}/main`); } } catch (e) {}
 let db;
+// 有用暫存的監聽：一定要收到「暫存 → 雲端確認過」那一次通知。
+// 雲端資料跟暫存一模一樣時，預設不會再通知，程式就會一直等不到雲端的（v4.19.0 指派收不到就是這樣）
+const META = { includeMetadataChanges: true };
 try { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: persistentLocalCache({ tabManager: persistentSingleTabManager() }) }); }
 catch (e) { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }); }
 setPersistence(auth, browserLocalPersistence).catch(() => {});
@@ -73,7 +76,7 @@ const mySites = () => [...new Set([me.site || '林口', ...((me && me.sites) || 
 // 一個欄位有好幾個值：每個值各聽一次再合起來（資料庫規則才驗證得過）
 function watchMany(col, field, values, cb, err) {
   const parts = {}, cache = {}, fire = () => { if (values.every(v => parts[v])) cb(values.flatMap(v => parts[v]), values.some(v => cache[v])); };
-  const us = values.map(v => onSnapshot(query(col, where(field, '==', v)), s => { parts[v] = s.docs; cache[v] = s.metadata.fromCache; fire(); }, err));
+  const us = values.map(v => onSnapshot(query(col, where(field, '==', v)), META, s => { parts[v] = s.docs; cache[v] = s.metadata.fromCache; fire(); }, err));
   return () => us.forEach(u => u());
 }
 async function loadMember(uid) {
@@ -231,9 +234,14 @@ const Cloud = {
     let A = null, B = null;
     const fire = () => { if (A && B) cb({ toMe: A, sent: B }); };
     const err = e => onErr && onErr(errText(e));
+    // 先等雲端確認過的；10 秒內等不到（網路很慢、或雲端沒再通知），就先用這台的暫存，不要一直卡住
+    const late = set => { let t = null; return s => {
+      if (!s.metadata.fromCache) { clearTimeout(t); t = null; set(s.docs.map(plain)); fire(); return; }
+      clearTimeout(t); const docs = s.docs.map(plain); t = setTimeout(() => { t = null; set(docs); fire(); }, 10000);
+    }; };
     unsubAsg = [
-      onSnapshot(query(col, where('to', 'array-contains', me.uid)), s => { if (s.metadata.fromCache) return; A = s.docs.map(plain); fire(); }, err),
-      onSnapshot(query(col, where('from', '==', me.uid)), s => { if (s.metadata.fromCache) return; B = s.docs.map(plain); fire(); }, err),
+      onSnapshot(query(col, where('to', 'array-contains', me.uid)), META, late(v => { A = v; }), err),
+      onSnapshot(query(col, where('from', '==', me.uid)), META, late(v => { B = v; }), err),
     ];
   },
   stopAssignments() { for (const u of unsubAsg) try { u(); } catch (e) {} unsubAsg = []; },
@@ -264,7 +272,7 @@ const Cloud = {
   watchPrefs(cb, onErr) {
     if (unsubPrefs) { unsubPrefs(); unsubPrefs = null; }
     if (!me) return;
-    unsubPrefs = onSnapshot(doc(db, 'prefs', me.uid), d => { if (d.metadata.fromCache) return; cb(d.exists() ? d.data() : null, d.metadata.hasPendingWrites); }, e => onErr && onErr(errText(e)));
+    unsubPrefs = onSnapshot(doc(db, 'prefs', me.uid), META, d => { if (d.metadata.fromCache) return; cb(d.exists() ? d.data() : null, d.metadata.hasPendingWrites); }, e => onErr && onErr(errText(e)));
   },
   async savePrefs(p, dev) { await setDoc(doc(db, 'prefs', me.uid), { s: p.s || {}, k: p.k || '', bgs: p.bgs || [], dev: dev || '', at: new Date().toISOString() }); },
   async getBg(h) { const d = await getDoc(doc(db, 'bgimg', me.uid + '_' + h)); return d.exists() ? d.data() : null; },
@@ -291,7 +299,7 @@ const Cloud = {
     if (unsubStock) { unsubStock(); unsubStock = null; }
     if (!me) return;
     const plain = d => ({ id: d.id, ...d.data() }), err = e => onErr && onErr(errText(e));
-    if (me.role === 'admin') { unsubStock = onSnapshot(collection(db, 'stock'), s => cb(s.docs.map(plain), s.metadata.fromCache), err); return; }
+    if (me.role === 'admin') { unsubStock = onSnapshot(collection(db, 'stock'), META, s => cb(s.docs.map(plain), s.metadata.fromCache), err); return; }
     unsubStock = watchMany(collection(db, 'stock'), 'site', mySites(), (docs, fc) => cb(docs.map(plain), fc), err);
   },
   async stockSave(it, id) {
