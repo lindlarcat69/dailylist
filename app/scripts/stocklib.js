@@ -76,7 +76,7 @@ export function planLine(it) {
 }
 
 /* ── 所有改庫存的動作都走這一份（電腦、白板、手機共用），順便記下異動紀錄 ── */
-const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除' };
+const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除', packs: '改單位／包裝' };
 export const HIST_MAX = 40;
 export function pushHist(hist, e) { return [e, ...(hist || [])].slice(0, HIST_MAX); }
 /**
@@ -99,8 +99,14 @@ export function applyOp(cur, op, a, who, today) {
     if (!out.batches && out.unit == null) return null;
   }
   else if (op === 'restore') {   // 按「復原」：放回改之前的樣子
-    const p = a.prev || {}; if (p.batches) out.batches = p.batches; if ('unit' in p) out.unit = p.unit || ''; if (p.plans) out.plans = p.plans; if (p.plog) out.plog = p.plog;
+    const p = a.prev || {}; if (p.batches) out.batches = p.batches; if ('unit' in p) out.unit = p.unit || ''; if ('packs' in p) out.packs = p.packs || []; if (p.plans) out.plans = p.plans; if (p.plog) out.plog = p.plog;
     note = a.what ? `復原「${a.what}」` : '';
+  }
+  else if (op === 'packs') {   // 改單位／包裝：原本的數量照新的包裝換算（例如原本 3 箱，改成最小單位罐、1 箱 = 12 罐 → 36 罐）
+    const r = repack(cur, a.unit, a.packs); if (!r) return null;
+    Object.assign(out, { unit: r.unit, packs: r.packs });
+    if (r.f !== 1) { out.batches = r.batches; out.plans = r.plans; }
+    note = `${packText(cur) || cur.unit || '（空）'} → ${packText(r) || r.unit || '（空）'}${r.f !== 1 ? `（數量 ×${r3(r.f)}）` : ''}`;
   }
   else if (op === 'adjust') out.batches = adjust(bs, a.delta, today);
   else if (op === 'set') out.batches = setTotal(bs, a.n, today);
@@ -114,6 +120,81 @@ export function applyOp(cur, op, a, who, today) {
   out._log = { at: now, by: who || '', op, what: OP_NAME[op] || op, from: before, to: after, note };
   return out;
 }
+/* ── 包裝換算 ──
+   品項的 unit 是「最小單位」，數量（每一批、預計扣除、紀錄）一律用最小單位存。
+   packs 是比它大的包裝，從大排到小：[{u:'箱', n:10}, {u:'包', n:20}] = 1 箱有 10 包、1 包有 20 顆（unit = 顆）。最多兩層（加上最小單位共三層）。 */
+const cleanPacks = ps => (Array.isArray(ps) ? ps : []).map(p => ({ u: String(p.u || '').trim(), n: r3(+p.n || 0) })).filter(p => p.u && p.n > 0).slice(0, 2);
+export const packsOf = it => cleanPacks(it && it.packs);
+/** 每一層：[{u:'箱', f:200}, {u:'包', f:20}, {u:'顆', f:1}]（f = 一個這種單位等於幾個最小單位） */
+export function levels(it) {
+  const ps = packsOf(it), out = [{ u: (it && it.unit) || '', f: 1 }];
+  for (let i = ps.length - 1; i >= 0; i--) out.unshift({ u: ps[i].u, f: r3(ps[i].n * out[0].f) });
+  return out;
+}
+/** 把數量拆成各層：從 top 那層開始往下拆，例如 34 罐（1 箱 = 12 罐）→ [{u:'箱', n:2}, {u:'罐', n:10}] */
+export function split(it, q, top = 0) {
+  const L = levels(it).slice(Math.max(0, Math.min(top, levels(it).length - 1)));
+  let rem = r3(Math.abs(+q || 0)); const out = [];
+  L.forEach((l, i) => { if (i === L.length - 1) { out.push({ u: l.u, n: r3(rem) }); return; }
+    const n = Math.floor(rem / l.f + 1e-9); out.push({ u: l.u, n }); rem = r3(rem - n * l.f); });
+  return out;
+}
+/** 顯示：「2 箱 10 罐」；0 的那層不寫；全部是 0 就寫「0 箱」；負的前面加「-」 */
+export function fmtQty(it, q, top = 0) {
+  const ps = split(it, q, top), nz = ps.filter(p => p.n > 0);
+  const t = (nz.length ? nz : [ps[0]]).map(p => `${p.n}${p.u ? ' ' + p.u : ''}`).join(' ');
+  return (+q < 0 ? '-' : '') + t;
+}
+/** 各層填的數字加起來（最小單位）：nums 跟 levels(it) 一樣由大到小，空的當 0 */
+export const fromParts = (it, nums) => r3(levels(it).reduce((s, l, i) => s + (+(nums || [])[i] || 0) * l.f, 0));
+/** 「1 箱 = 10 包、1 包 = 20 顆」 */
+export function packText(it) {
+  const ps = packsOf(it); if (!ps.length) return '';
+  return ps.map((p, i) => `1 ${p.u} = ${p.n} ${i + 1 < ps.length ? ps[i + 1].u : it.unit || ''}`).join('、');
+}
+/**
+ * 改成新的單位／包裝：原本用的最小單位如果在新的包裝裡，數量就照它換算；不在的話當作只是改名字（×1）。
+ * 回傳 { unit, packs, f, batches, plans }；沒有變就回傳 null
+ */
+export function repack(cur, unit, packs) {
+  const u = String(unit == null ? cur.unit || '' : unit).trim(), ps = cleanPacks(packs);
+  if (u === (cur.unit || '') && JSON.stringify(ps) === JSON.stringify(packsOf(cur))) return null;
+  if (ps.some(p => p.u === u) || new Set(ps.map(p => p.u)).size !== ps.length) throw new Error('每一層的單位要不一樣');
+  const nl = levels({ unit: u, packs: ps }), hit = nl.find(l => l.u === (cur.unit || '')), f = hit ? hit.f : 1;
+  const mul = q => r3((+q || 0) * f);
+  return { unit: u, packs: ps, f,
+    batches: (cur.batches || []).map(b => ({ ...b, qty: mul(b.qty) })),
+    plans: (cur.plans || []).map(p => ({ ...p, qty: mul(p.qty) })) };
+}
+/** 從規格裡讀包裝，例如「12盒/箱」「(50片/箱)」「100個/包」「15K/箱」；寫「約」「~」的不算 */
+export function specPacks(spec, unit) {
+  const s = String(spec || '').replace(/[（]/g, '(').replace(/[）]/g, ')').replace(/[／]/g, '/');
+  const re = /(約|~|～)?\s*(\d+(?:\.\d+)?)\s*([^\d\s/()（）,，、~～.]{1,2})\s*\/\s*([^\d\s/()（）,，、~～.]{1,2})/g;
+  const hits = []; let m;
+  while ((m = re.exec(s))) { if (m[1] || /[~～]/.test(s.slice(Math.max(0, m.index - 6), m.index))) continue; hits.push({ n: +m[2], small: m[3], big: m[4] }); }
+  if (!hits.length) return null;
+  const U = x => String(x || '').toUpperCase(), cu = String(unit || '').trim();
+  // 品項現在的單位是小的那個（例如單位「盒」、規格「12盒/箱」）→ 最小單位不變，加一層「箱」
+  let h = hits.find(x => U(x.small) === U(cu)); if (h) return { unit: cu, packs: [{ u: h.big, n: h.n }] };
+  // 現在的單位是大的那個（例如單位「箱」、規格「200條/箱」）→ 最小單位改成「條」，原本的數量 ×200
+  h = hits.find(x => U(x.big) === U(cu)); if (h) return { unit: h.small, packs: [{ u: cu, n: h.n }] };
+  return null;
+}
+/** 單位打字：跟大家已經在用的單位只差大小寫（k / K），就用大家用的那個寫法 */
+export function normUnit(u, known) {
+  const t = String(u || '').trim(); if (!t) return '';
+  const same = (known || []).filter(x => x && x.toUpperCase() === t.toUpperCase());   // known 可以重複（用得越多次越多個）
+  if (!same.length) return t;
+  const cnt = {}; for (const x of same) cnt[x] = (cnt[x] || 0) + 1;
+  return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+}
+/** 大家用過的單位（最常用的排前面），給單位欄的下拉選單 */
+export function unitList(stock) {
+  const cnt = {}; for (const it of stock || []) for (const l of levels(it)) if (l.u) cnt[l.u] = (cnt[l.u] || 0) + 1;
+  const byUp = {}; for (const u of Object.keys(cnt)) { const k = u.toUpperCase(); if (!byUp[k] || cnt[u] > cnt[byUp[k]]) byUp[k] = u; }
+  return Object.values(byUp).sort((a, b) => cnt[b] - cnt[a]);
+}
+
 /** 改品項資料（品名、規格、單位、放哪一欄、小類）的紀錄；沒改什麼就回傳 null */
 export function editLog(cur, body, who) {
   const L = { name: '品名', spec: '規格', unit: '單位', zone: '放在', cats: '小類' }, ch = [];
@@ -121,6 +202,7 @@ export function editLog(cur, body, who) {
   const zn = z => ([...ZONES, ...ZONES_SUPPLY].find(x => x[0] === z) || [z, z])[1];
   for (const k of Object.keys(L)) { if (!(k in body)) continue; const a = cur[k] || '', b = body[k] || '';
     if (a !== b) ch.push(`${L[k]}：${(k === 'zone' ? zn(a) : a) || '（空）'} → ${(k === 'zone' ? zn(b) : b) || '（空）'}`); }
+  if ('packs' in body) { const a = packText(cur), b = packText({ ...cur, ...body }); if (a !== b) ch.push(`包裝：${a || '（沒設）'} → ${b || '（沒設）'}`); }
   if (!ch.length) return null;
   const t = total(cur);
   return { at: new Date().toISOString(), by: who || '', op: 'edit', what: '改品項資料', from: t, to: t, note: ch.join('、') };

@@ -439,7 +439,7 @@ function hiItems(){
     for (const x of STK||[]) { if (x.deleted || !mine.has(x.site) || !kinds.includes(sup(x.zone)?'supply':'food')) continue;
       const b = (x.batches||[]).filter(b=>b.exp && +b.qty>0 && b.exp<=ls).sort((a,b)=>a.exp.localeCompare(b.exp))[0];
       if (b) out.push({ k:'s'+x.id, i:'📦', t:`${x.site}的${x.name} ${b.exp<td?'已經過期':b.exp===td?'今天到期':b.exp.slice(5).replace('-','/')+' 到期'}` });
-      for (const p of x.plans||[]) if (p.date===td) out.push({ k:'p'+p.id, i:'📦', t:`今天會自動扣 ${x.name} ${p.qty}${x.unit||''}${p.note?'（'+p.note+'）':''}` });
+      for (const p of x.plans||[]) if (p.date===td) out.push({ k:'p'+p.id, i:'📦', t:`今天會自動扣 ${x.name} ${SL.fmtQty(x, p.qty)}${p.note?'（'+p.note+'）':''}` });
     }
   } catch(e){}
   return out;

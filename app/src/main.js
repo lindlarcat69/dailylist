@@ -1105,7 +1105,7 @@ function stockCheck() {
       D.stkShown[key] = ds; D.seen = D.seen || {}; D.seen[key] = ds; markDirty();
       showAlarm({ key, id: '__stock', occ: ds, phase: 'stock', stage, item: it.id, batch: b.id,
         name: `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`,
-        label: `${mdS(b.in)} 進貨的 ${b.qty}${it.unit || ''}，${left < 0 ? `已經過期 ${-left} 天（${mdS(b.exp)}）` : left === 0 ? `今天（${mdS(b.exp)}）到期` : `${mdS(b.exp)} 到期（還有 ${left} 天）`}`,
+        label: `${mdS(b.in)} 進貨的 ${SL.fmtQty(it, b.qty)}，${left < 0 ? `已經過期 ${-left} 天（${mdS(b.exp)}）` : left === 0 ? `今天（${mdS(b.exp)}）到期` : `${mdS(b.exp)} 到期（還有 ${left} 天）`}`,
         site: it.site, note: '', remind: '', due: '', action: false });
     }
   }
@@ -1115,7 +1115,7 @@ function stockCheck() {
     for (const l of it.plog || []) {
       if (!(l.took < l.qty) || l.date < d2s(addDays(today(), -2))) continue;
       const key = `short|${it.id}|${l.at}`; if (D.stkShown[key] || wasSeen(key)) continue; D.stkShown[key] = ds; markSeen(key);
-      infoCard('⚠ 預計扣除不夠', `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`, `${it.site}・${mdS(l.date)} 原本要扣 ${l.qty}${it.unit || ''}，只扣到 ${l.took}，不夠 ${+(l.qty - l.took).toFixed(3)}${it.unit || ''}，記得進貨或盤點`);
+      infoCard('⚠ 預計扣除不夠', `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`, `${it.site}・${mdS(l.date)} 原本要扣 ${SL.fmtQty(it, l.qty)}，只扣到 ${SL.fmtQty(it, l.took)}，不夠 ${SL.fmtQty(it, +(l.qty - l.took).toFixed(3))}，記得進貨或盤點`);
     }
   }
   // 別人已經回答了 → 這台的卡片拿掉

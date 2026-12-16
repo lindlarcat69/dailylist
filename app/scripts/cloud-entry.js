@@ -306,7 +306,10 @@ const Cloud = {
     if (!me) throw new Error('請先登入');
     const now = new Date().toISOString();
     const cats = Array.isArray(it.cats) ? it.cats : (it.cat ? [it.cat] : []);
-    const body = { name: it.name || '', spec: it.spec || '', unit: it.unit || '', zone: it.zone || 'dry', cats, cat: cats[0] || '', updated: now };
+    const body = { name: it.name || '', spec: it.spec || '', zone: it.zone || 'dry', cats, cat: cats[0] || '', updated: now };
+    // 單位、包裝：有給才改（改包裝要換算數量，走 stockOp 的 'packs'）
+    if (!id || 'unit' in it) body.unit = it.unit || '';
+    if (!id || 'packs' in it) body.packs = SL.packsOf(it);
     if (!id) {
       const site = it.site || me.site || '林口', bs = it.batches || [];
       const r = await addDoc(collection(db, 'stock'), { ...body, site, batches: bs, ord: it.ord || Date.now(), created: now, deleted: false });

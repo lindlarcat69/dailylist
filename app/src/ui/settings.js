@@ -64,7 +64,7 @@ async function drawTbList(){
   let rows = '', hint = '';
   const row = (id, label, sub, btn) => `<div class="set"><div>${esc(label)}<small>${esc(sub)}</small></div><button class="mini" data-tb="${esc(id)}">${btn}</button></div>`;
   const sameN = (a,b) => a.title===b.title && (a.cond||'')===(b.cond||'') && JSON.stringify(a.imgs||[])===JSON.stringify(b.imgs||[]);
-  const sameS = (a,b) => JSON.stringify([a.batches||[],a.unit||'',a.plans||[],a.name,a.spec||'',a.zone,a.cats||[]])===JSON.stringify([b.batches||[],b.unit||'',b.plans||[],b.name,b.spec||'',b.zone,b.cats||[]]);
+  const sameS = (a,b) => JSON.stringify([a.batches||[],a.unit||'',SL.packsOf(a),a.plans||[],a.name,a.spec||'',a.zone,a.cats||[]])===JSON.stringify([b.batches||[],b.unit||'',SL.packsOf(b),b.plans||[],b.name,b.spec||'',b.zone,b.cats||[]]);
   if (TBK==='n'){
     const now = new Map(NT.list.map(n=>[n.id,n]));
     for (const n of (d.notes||[]).filter(n=>!n.deleted)) { const c = now.get(n.id), t = n.title.split('\n')[0].slice(0,40), sub = `${n.scope==='all'?'公司':n.scope}・${n.authorName||''}${(n.imgs||[]).length?`・${n.imgs.length} 張圖`:''}`;
@@ -73,9 +73,9 @@ async function drawTbList(){
     hint = '「後來被改過」的換回去時，現在的內容會留在那張便籤的修改紀錄裡。';
   } else if (TBK==='s'){
     const now = new Map((STK||[]).map(x=>[x.id,x]));
-    for (const x of (d.stock||[]).filter(x=>!x.deleted)) { const c = now.get(x.id), sub = `${x.site}・那時 ${SLtotal(x)} ${x.unit||''}`;
+    for (const x of (d.stock||[]).filter(x=>!x.deleted)) { const c = now.get(x.id), sub = `${x.site}・那時 ${SL.fmtQty(x, SLtotal(x))}`;
       if (!c || c.deleted) rows += row(x.id, x.name+(x.spec?' '+x.spec:''), sub+'・現在不見了', '找回');
-      else if (!sameS(x,c)) rows += row(x.id, x.name+(x.spec?' '+x.spec:''), `${sub}・現在 ${SLtotal(c)} ${c.unit||''}`, '換回這版'); }
+      else if (!sameS(x,c)) rows += row(x.id, x.name+(x.spec?' '+x.spec:''), `${sub}・現在 ${SL.fmtQty(c, SLtotal(c))}`, '換回這版'); }
     hint = '換回的品項會在異動紀錄寫「復原「'+tag+'」」，看得到是誰從備份改回來的。';
   } else {
     const uid = TBK.slice(2), u = (d.users||[]).find(x=>x.uid===uid) || {};
@@ -100,7 +100,7 @@ async function drawTbList(){
       else if (TBK==='s'){ const x=d.stock.find(y=>y.id===id), c=(STK||[]).find(y=>y.id===id);
         if (c && c.deleted) await Cloud.stockTrash(id,false);
         if (!c) { const nid = await Cloud.stockSave({...x}); if ((x.plans||[]).length) await Cloud.stockOp(nid,'restore',{ prev:{ plans:x.plans }, what:tag }); }
-        else { await Cloud.stockSave({...x}, id); await Cloud.stockOp(id,'restore',{ prev:{ batches:x.batches||[], unit:x.unit||'', plans:x.plans||[] }, what:tag }); } }
+        else { await Cloud.stockSave({...x}, id); await Cloud.stockOp(id,'restore',{ prev:{ batches:x.batches||[], unit:x.unit||'', packs:SL.packsOf(x), plans:x.plans||[] }, what:tag }); } }
       else { const u=d.users.find(x=>x.uid===TBK.slice(2)), t=u.tasks.find(x=>x.id===id); await Cloud.restoreUserTask(u.uid, t); }
       b.textContent='找回了 ✓'; toast('找回來了');
     }catch(e){ b.disabled=false; b.textContent=old; toast(e.message,true); }
@@ -132,7 +132,7 @@ function drawBkList(){
   el.innerHTML = `<div class="hint">這份是 ${esc(new Date(d.at).toLocaleString('zh-TW',{hour12:false}))} 備份的。下面是「那時候有、現在不見了」的東西：</div>
     ${tasks.length?`<span class="lab">📋 我的清單（${tasks.length}）</span>${tasks.map(t=>row('t',t.id,t.name,t.freq==='once'?'單次 '+(t.date||''):'重複的工作')).join('')}`:''}
     ${notes.length?`<span class="lab">📌 便籤（${notes.length}）</span>${notes.map(n=>row('n',n.id,n.title.split('\n')[0].slice(0,40),`${n.scope==='all'?'公司':n.scope}・${n.authorName||''}${(n.imgs||[]).length?'・圖片無法找回':''}`)).join('')}`:''}
-    ${stock.length?`<span class="lab">📦 庫存品項（${stock.length}）</span>${stock.map(x=>row('s',x.id,x.name,`${x.site}・${SLtotal(x)} ${x.unit||''}`)).join('')}`:''}
+    ${stock.length?`<span class="lab">📦 庫存品項（${stock.length}）</span>${stock.map(x=>row('s',x.id,x.name,`${x.site}・${SL.fmtQty(x, SLtotal(x))}`)).join('')}`:''}
     ${!tasks.length&&!notes.length&&!stock.length?'<div class="hint">沒有不見的東西 👍</div>':''}`;
   el.querySelectorAll('[data-bk]').forEach(b=>b.onclick=async()=>{
     b.disabled=true; const id=b.dataset.id, k=b.dataset.bk;

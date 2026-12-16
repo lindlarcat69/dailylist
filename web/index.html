@@ -84,6 +84,21 @@ h2{font-size:.95rem;font-weight:600;margin:18px 6px 8px;color:var(--ink2)}
 .qb:active{background:rgba(60,45,0,.16)}
 .qn{flex:none;min-width:58px;height:44px;font-size:1.35rem;font-weight:800;border-radius:12px;padding:0 4px}
 .qn small{font-size:.72rem;font-weight:600;color:var(--ink3);margin-left:2px}
+.qn.pk{font-size:1rem;line-height:1.1;max-width:104px;white-space:normal}
+.qin{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.qin label{display:flex;align-items:center;gap:4px;margin:0;font-size:.95rem;color:var(--ink2)}
+.qin input{width:68px}
+.qin i{font-style:normal;font-weight:700}
+.qin .qsum{flex-basis:100%;font-style:normal;font-size:.78rem;color:var(--ink3)}
+.form3 label:has(.qin){grid-column:1/-1}
+.form3 .qin label{flex-direction:row;font-size:.95rem}
+.form3 .qin input{width:68px}
+.ptot{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px}
+.ptot .pq{font-size:1.6rem;font-weight:800}
+.ptot .pq small{font-size:1rem;font-weight:600;margin:0 4px 0 2px}
+.lvs{display:inline-flex;border:1px solid #ddd;border-radius:999px;overflow:hidden}
+.lvs button{border:0;background:#fff;padding:5px 12px;font-size:.9rem}
+.lvs button.on{background:#333;color:#fff;font-weight:700}
 .qn.zero{color:#8A2F17}
 small.amb{color:#9A5A00;font-weight:600} small.late{font-weight:600}
 .form3{display:grid;grid-template-columns:1fr 1fr;gap:8px}

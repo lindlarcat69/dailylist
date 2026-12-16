@@ -119,3 +119,90 @@ test('白板新便條找空位：10 個人在同一個地方各貼一張，全�
   for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++)
     assert.ok(Math.abs(rects[i].x - rects[j].x) >= 224 || Math.abs(rects[i].y - rects[j].y) >= 232, `${i} 和 ${j} 疊到了`);
 });
+
+/* ── 包裝換算 ── */
+const tomato = { unit: '罐', packs: [{ u: '箱', n: 12 }], batches: [{ id: 'b1', qty: 34 }] };
+const bun = { unit: '顆', packs: [{ u: '箱', n: 10 }, { u: '包', n: 20 }], batches: [{ id: 'b1', qty: 200 }] };
+const kg = { unit: 'K', packs: [{ u: '箱', n: 15 }], batches: [{ id: 'b1', qty: 13.9 }] };
+test('包裝：每一層等於幾個最小單位', () => {
+  assert.deepEqual(SL.levels(bun), [{ u: '箱', f: 200 }, { u: '包', f: 20 }, { u: '顆', f: 1 }]);
+  assert.deepEqual(SL.levels({ unit: '包' }), [{ u: '包', f: 1 }]);
+});
+test('包裝：顯示「2 箱 10 罐」、選罐那層就是「34 罐」', () => {
+  assert.equal(SL.fmtQty(tomato, 34), '2 箱 10 罐');
+  assert.equal(SL.fmtQty(tomato, 34, 1), '34 罐');
+  assert.equal(SL.fmtQty(tomato, 24), '2 箱');
+  assert.equal(SL.fmtQty(tomato, 0), '0 箱');
+  assert.equal(SL.fmtQty(tomato, -5), '-5 罐');
+});
+test('包裝：三層：200 顆饅頭 = 1 箱；100 顆 = 5 包；243 顆 = 1 箱 2 包 3 顆', () => {
+  assert.equal(SL.fmtQty(bun, 200), '1 箱');
+  assert.equal(SL.fmtQty(bun, 100), '5 包');
+  assert.equal(SL.fmtQty(bun, 243), '1 箱 2 包 3 顆');
+  assert.equal(SL.fmtQty(bun, 243, 1), '12 包 3 顆');
+  assert.equal(SL.fmtQty(bun, 243, 2), '243 顆');
+});
+test('包裝：輸入時填哪一格都可以：5 包 和 100 顆 一樣', () => {
+  assert.equal(SL.fromParts(bun, [0, 5, 0]), 100);
+  assert.equal(SL.fromParts(bun, ['', '', 100]), 100);
+  assert.equal(SL.fromParts(bun, [1, 2, 3]), 243);
+  assert.equal(SL.fromParts(tomato, [2, 10]), 34);
+});
+test('包裝：用 K 的也可以：1 箱 = 15 K，13.9 K 顯示「13.9 K」，20 K 顯示「1 箱 5 K」', () => {
+  assert.equal(SL.fmtQty(kg, 13.9), '13.9 K');
+  assert.equal(SL.fmtQty(kg, 20), '1 箱 5 K');
+  assert.equal(SL.fmtQty(kg, 30.5), '2 箱 0.5 K');
+  assert.equal(SL.fromParts(kg, [1, 0.5]), 15.5);
+});
+test('包裝：沒設包裝的照舊', () => {
+  assert.equal(SL.fmtQty({ unit: '包' }, 3.5), '3.5 包');
+  assert.equal(SL.fromParts({ unit: '包' }, [2]), 2);
+});
+test('包裝文字', () => {
+  assert.equal(SL.packText(bun), '1 箱 = 10 包、1 包 = 20 顆');
+  assert.equal(SL.packText({ unit: '包' }), '');
+});
+test('改包裝：原本用「箱」記 3 箱，改成最小單位罐、1 箱 = 12 罐 → 36 罐（預計扣除也一起換）', () => {
+  const cur = { unit: '箱', batches: [{ id: 'b', qty: 3 }], plans: [{ id: 'p', date: '2026-12-20', qty: 1 }] };
+  const r = SL.repack(cur, '罐', [{ u: '箱', n: 12 }]);
+  assert.equal(r.f, 12); assert.equal(r.batches[0].qty, 36); assert.equal(r.plans[0].qty, 12);
+});
+test('改包裝：最小單位不變、只加一層大的 → 數量不用換', () => {
+  const r = SL.repack({ unit: '盒', batches: [{ id: 'b', qty: 6 }] }, '盒', [{ u: '箱', n: 12 }]);
+  assert.equal(r.f, 1); assert.equal(r.batches[0].qty, 6);
+});
+test('改包裝：1 箱 = 12 罐 改成 24 罐，實際的罐數不變', () => {
+  const r = SL.repack(tomato, '罐', [{ u: '箱', n: 24 }]);
+  assert.equal(r.f, 1); assert.equal(r.batches[0].qty, 34);
+  assert.equal(SL.fmtQty(r, 34), '1 箱 10 罐');
+});
+test('改包裝：一樣就不改；每層單位不能重複', () => {
+  assert.equal(SL.repack(tomato, '罐', [{ u: '箱', n: 12 }]), null);
+  assert.throws(() => SL.repack(tomato, '罐', [{ u: '罐', n: 12 }]));
+});
+test('改包裝：經過 applyOp 會寫異動紀錄、復原放得回去', () => {
+  const cur = { unit: '箱', batches: [{ id: 'b', qty: 3 }], plans: [] };
+  const out = SL.applyOp(cur, 'packs', { unit: '罐', packs: [{ u: '箱', n: 12 }] }, '黃杰', '2026-12-16');
+  assert.equal(out.unit, '罐'); assert.equal(out.batches[0].qty, 36);
+  assert.match(out._log.note, /箱 → 1 箱 = 12 罐（數量 ×12）/);
+  const back = SL.applyOp({ ...cur, ...out }, 'restore', { prev: { batches: cur.batches, unit: '箱', packs: [], plans: [] } }, '黃杰', '2026-12-16');
+  assert.equal(back.unit, '箱'); assert.deepEqual(back.packs, []); assert.equal(back.batches[0].qty, 3);
+});
+test('從規格讀包裝', () => {
+  assert.deepEqual(SL.specPacks('（31/40）12盒/箱', '盒'), { unit: '盒', packs: [{ u: '箱', n: 12 }] });
+  assert.deepEqual(SL.specPacks('60g(50片/箱)', '片'), { unit: '片', packs: [{ u: '箱', n: 50 }] });
+  assert.deepEqual(SL.specPacks('200條/箱', '箱'), { unit: '條', packs: [{ u: '箱', n: 200 }] });
+  assert.deepEqual(SL.specPacks('(15K/箱)', 'K'), { unit: 'K', packs: [{ u: '箱', n: 15 }] });
+  assert.deepEqual(SL.specPacks('(10k/箱)', 'K'), { unit: 'K', packs: [{ u: '箱', n: 10 }] });
+  assert.equal(SL.specPacks('(10k/箱，約100片)', '片'), null);   // 「約」的不算
+  assert.deepEqual(SL.specPacks('(50~70g/片，10K/箱)', '箱'), { unit: 'K', packs: [{ u: '箱', n: 10 }] });   // 用箱記、一箱 10K → 建議改用 K（「~」那段不算）
+  assert.equal(SL.specPacks('1kg', '包'), null);
+});
+test('單位打小寫 k 會變成大家在用的 K', () => {
+  const known = ['K', 'K', 'K', 'k', '包'];
+  assert.equal(SL.normUnit('k', known), 'K');
+  assert.equal(SL.normUnit(' 包 ', known), '包');
+  assert.equal(SL.normUnit('瓶', known), '瓶');
+  const ul = SL.unitList([{ unit: 'K' }, { unit: 'K' }, { unit: 'k' }, { unit: '罐', packs: [{ u: '箱', n: 12 }] }]);
+  assert.equal(ul[0], 'K'); assert.deepEqual(ul.slice(1).sort(), ['箱', '罐'].sort()); assert.equal(ul.length, 3);   // k 併進 K
+});
