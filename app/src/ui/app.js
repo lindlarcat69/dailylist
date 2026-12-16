@@ -92,7 +92,9 @@ async function reportHealth(){
   if (!window.Cloud || !Cloud.current()) return;
   try { const h = await api('/api/health/get');
     try { h.info.bg = await Cloud.myBgBytes(); } catch(e){}
-    await Cloud.reportHealth('pc', h.info, h.errs); if (h.errs.length) await api('/api/health/ack', { n: h.errs.length }); }
+    await Cloud.reportHealth('pc', h.info, h.errs); if (h.errs.length) await api('/api/health/ack', { n: h.errs.length });
+    // 使用紀錄：開機時傳昨天的，之後每 3 小時傳今天到目前的
+    const u = await api('/api/usage/get'); if (u.due) { await Cloud.reportUsage(u.days, u.ver); await api('/api/usage/ack', { dates: Object.keys(u.days) }); } }
   catch(e){ console.warn('回報狀態：', e); }
   // 管理者：一天看一次雲端空間，用到 80% 跳卡片提醒
   try {
@@ -277,6 +279,58 @@ async function openMembers(){
   sheet('管理成員', '<div id="mbBody" style="display:flex;flex-direction:column;gap:8px"><div class="hint">讀取中…</div></div>', '');
   drawMembers();
 }
+/* 📊 大家的使用狀況（管理者）：每台電腦每天一筆，放在 health/{uid}.use */
+const USE_NAME = { 'app.start':'打開程式', done:'打勾完成', task:'新增／修改任務', 'task/delete':'刪掉任務', 'task/restore':'復原刪掉的任務', snooze:'延後', settings:'改設定',
+  'quick/add':'快速新增', promote:'臨時便利貼轉任務', 'board/open':'打開白板', 'leave/preview':'看請假交接', 'leave/handoff':'請假交接', 'tasks/all':'看全部任務', test:'試跑任務的動作',
+  'backup/save':'手動備份', 'backup/restoreTask':'從備份找回任務', 'backup/read':'看備份', 'teambk/read':'看團隊總備份', 'teambk/folder':'打開團隊備份資料夾', 'backup/folder':'打開備份資料夾',
+  'ai/guide':'AI 金鑰教學', 'learn/ack':'學習模式回答', 'learn/auto':'學習模式自動', 'learn/forget':'學習模式忘記', 'cloud/backup':'雲端備份', folder:'打開資料夾', 'update/install':'裝更新', window:'視窗操作',
+  seen:'看過說明', 'prefs/bgSave':'換背景圖', 'ime/set':'輸入法相容模式',
+  'stock.adjust':'庫存 ＋／－', 'stock.set':'盤點', 'stock.recount':'盤點（換單位）', 'stock.add':'進貨', 'stock.used':'整批用完', 'stock.plan':'新增預計扣除', 'stock.unplan':'取消預計扣除',
+  'stock.packs':'改單位／包裝', 'stock.use':'設每天用量', 'stock.watch':'訂／取消叫貨提醒', 'stock.ordered':'按「已叫貨」', 'stock.restore':'庫存復原', 'stock.editBatch':'改某一批', 'stock.ack':'到期回答「還有」',
+  'board.saveNote':'存便籤', 'board.stockSave':'新增／修改品項', 'board.trashNote':'丟便籤', 'board.moveNote':'移動便籤', 'board.confirmNote':'確認便籤', 'board.stockMove':'品項換欄', 'board.stockTrash':'丟品項',
+  'board.saveStockCats':'改小類', 'board.saveOffDays':'改不開伙的日子', 'board.stockLog':'看異動紀錄', 'board.noteImgPut':'貼圖片',
+  'ui.board.search':'白板搜尋', 'ui.board.undo':'白板復原', 'ui.board.level':'換包裝顯示層', 'ui.board.catFilter':'小類篩選', 'ui.board.kind.food':'切到食材', 'ui.board.kind.supply':'切到資材',
+  'ui.board.mode.notes':'切到便籤', 'ui.board.mode.stock':'切到庫存',
+  'ui.menu.board':'選單：便籤白板', 'ui.menu.stock':'選單：庫存', 'ui.menu.asg':'選單：指派任務', 'ui.menu.all':'選單：全部任務', 'ui.menu.leave':'選單：請假交接', 'ui.menu.team':'選單：團隊進度', 'ui.menu.backup':'選單：備份', 'ui.menu.phone':'選單：手機版', 'ui.menu.intro':'選單：功能介紹' };
+const AL_PH = { remind:'提醒', final:'最後提醒', overdue:'逾時', stock:'到期', order:'叫貨', info:'通知', update:'更新', detect:'做完了嗎', updfail:'更新失敗' };
+const AL_ACT = { done:'往右滑', snooze:'延後', quiet:'先不要吵', dismiss:'知道了', notyet:'還沒', ack:'還有', later:'晚點', open:'打開' };
+const SET_NAME = { name:'名字', opacity:'透明度', bgClear:'背景清晰度', fontScale:'字體大小', bgOn:'背景圖', bgInterval:'背景換圖時間', onTop:'視窗在最上層', autostart:'開機自動開',
+  width:'寬度', heightPct:'高度', shutdownCheck:'關機前檢查', toast:'小提示', learn:'學習模式', snoozeMin:'延後幾分鐘', nick:'暱稱' };
+const useName = k => USE_NAME[k] || (k.startsWith('alarm.') ? (([, p, a]) => `卡片「${AL_PH[p] || p}」${AL_ACT[a] || a}`)(k.split('.')) : k.startsWith('ui.menu.') ? '選單：' + k.slice(8) : k);
+function openUsage(list){
+  const names = Object.fromEntries(list.map(m => [m.uid, m.name])), days = [7, 14];
+  let N = 7;
+  const draw = () => {
+    const cut = new Date(Date.now() - N * 864e5).toISOString().slice(0, 10);
+    const tot = {}, who = {}, hours = Array(24).fill(0), sets = [], errs = [], people = [];
+    for (const [uid, h] of Object.entries(HL)) {
+      const u = Object.entries(h.use || {}).filter(([d]) => d >= cut); if (!u.length) continue;
+      let n = 0, e = 0; const mine = {};
+      for (const [d, x] of u) { for (const [k, c] of Object.entries(x.c || {})) { tot[k] = (tot[k] || 0) + c; mine[k] = (mine[k] || 0) + c; (who[k] = who[k] || new Set()).add(uid); n += c; }
+        (x.h || []).forEach((c, i) => hours[i] += c); e += x.err || 0;
+        for (const st of x.set || []) sets.push({ ...st, uid }); for (const m of x.errs || []) errs.push({ d, m, uid }); }
+      people.push({ uid, name: names[uid] || h.name || '?', days: u.length, n, e, ver: (u[u.length - 1][1] || {}).ver || (h.pc || {}).ver || '', top: Object.entries(mine).filter(([k]) => k !== 'app.start').sort((a, b) => b[1] - a[1]).slice(0, 3) });
+    }
+    people.sort((a, b) => b.n - a.n);
+    const rank = Object.entries(tot).sort((a, b) => b[1] - a[1]), mx = Math.max(1, ...hours);
+    const unused = Object.keys(USE_NAME).filter(k => !tot[k]);
+    sets.sort((a, b) => (b.t || '').localeCompare(a.t || ''));
+    $('#usgBody').innerHTML = `
+      <div class="line">${days.map(d => `<button class="mini ${d === N ? 'pri' : ''}" data-un="${d}">最近 ${d} 天</button>`).join('')}</div>
+      ${!people.length ? '<div class="hint">還沒有資料。大家更新到新版之後，隔天開機會傳前一天的，之後每 3 小時更新一次。</div>' : `
+      <span class="lab">👥 每個人（${people.length} 人有資料）</span>
+      ${people.map(p => `<div class="set"><div>${esc(p.name)}<small>用了 ${p.days} 天・操作 ${p.n} 次${p.e ? `・<b style="color:#B23A1C">出錯 ${p.e} 次</b>` : ''}${p.ver ? `・v${esc(p.ver)}` : ''}${p.top.length ? `<br>最常用：${p.top.map(([k, c]) => `${esc(useName(k))} ${c}`).join('、')}` : ''}</small></div></div>`).join('')}
+      <span class="lab">🏆 功能排行（全部人加起來）</span>
+      ${rank.slice(0, 25).map(([k, c]) => `<div class="urow"><span>${esc(useName(k))}</span><span class="ubar" style="width:${Math.max(4, c / rank[0][1] * 100)}%"></span><b>${c}</b><small>${who[k].size} 人</small></div>`).join('')}
+      ${unused.length ? `<span class="lab">💤 最近 ${N} 天沒人用過的功能</span><div class="hint" style="text-align:left">${unused.map(k => esc(USE_NAME[k])).join('、')}</div>` : ''}
+      <span class="lab">🕘 什麼時候在用（每小時的操作次數）</span>
+      <div class="uhrs">${hours.map((c, i) => `<div title="${i} 點：${c} 次"><i style="height:${Math.round(c / mx * 100)}%"></i><small>${i % 3 === 0 ? i : ''}</small></div>`).join('')}</div>
+      ${sets.length ? `<span class="lab">⚙ 最近改過的設定</span>${sets.slice(0, 30).map(st => `<div class="hint" style="text-align:left">${esc((st.t || '').slice(5, 16).replace('T', ' '))}・${esc(names[st.uid] || '?')}・${esc(SET_NAME[st.k] || st.k)}：${esc(st.from)} → ${esc(st.to)}</div>`).join('')}` : ''}
+      ${errs.length ? `<span class="lab">⚠ 錯誤訊息</span>${errs.slice(0, 20).map(x => `<div class="hint" style="text-align:left">${esc(x.d.slice(5))}・${esc(names[x.uid] || '?')}：${esc(x.m)}</div>`).join('')}` : ''}`}`;
+    $('#usgBody').querySelectorAll('[data-un]').forEach(b => b.onclick = () => { N = +b.dataset.un; draw(); });
+  };
+  sheet('📊 大家的使用狀況', '<div id="usgBody" style="display:flex;flex-direction:column;gap:6px"></div>', ''); draw();
+}
 async function drawMembers(){
   let list=[];
   try { list = await Cloud.listMembers(); } catch(e){ $('#mbBody').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
@@ -290,6 +344,7 @@ async function drawMembers(){
       <label class="cb"><input type="checkbox" id="mbA"> 也設成管理者（可以新增、停用別人）</label>
       <button class="mini pri" id="mbGo">新增</button><div class="err" id="mbE" style="text-align:left"></div></div>
     <div id="mbUse"></div>
+    <button class="mini" id="mbStat">📊 大家的使用狀況（哪些功能常用、沒人用、誰常出錯、改了什麼設定）</button>
     <span class="lab" style="margin:4px 0 0">目前 ${list.length} 人</span>
     ${list.map((m,i)=>`${i===0||list[i-1].site!==m.site?`<span class="lab" style="margin:6px 0 0">${esc(m.site||'其他')}</span>`:''}<div class="mrow ${m.active===false?'off':''}"><span class="mn">${esc(m.name)}</span>
       <select class="sb" data-ms="${m.uid}" style="height:30px;border:none" title="改據點">${Cloud.SITES.map(x=>`<option ${x===(m.site||'其他')?'selected':''}>${x}</option>`).join('')}</select>
@@ -302,6 +357,7 @@ async function drawMembers(){
         <span class="hint">看得到＝那個據點的便籤白板和庫存表，他都能看、能改。</span></div>`:''}`).join('')}
     <div class="hint">登入方式：名字＋8 碼生日。停用的人登不進來，資料會保留，可以隨時恢復。<br>「＋據點」：讓他另外也看得到其他據點的便籤和庫存（例如林口的人也會去青山）。改了之後，他重開清單才會生效。</div>`;
   drawUsage();
+  $('#mbStat').onclick=()=>openUsage(list);
   $('#mbGo').onclick=async()=>{ const b=$('#mbGo'); b.disabled=true; b.textContent='新增中…'; $('#mbE').textContent='';
     try{ await Cloud.addMember($('#mbN').value, $('#mbB').value.trim(), $('#mbA').checked?'admin':'member', $('#mbS').value); toast('新增好了'); drawMembers(); }
     catch(e){ $('#mbE').textContent=e.message; b.disabled=false; b.textContent='新增'; } };

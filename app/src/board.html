@@ -413,13 +413,14 @@ function drawTop(){
     + `<span class="hint">${isAdmin()?'你是管理者：看得到所有據點。':''}拖到上面的分頁＝複製一份過去</span>`;
 }
 $('#tabs').onclick = e => { const b = e.target.closest('[data-b]'); if (!b || ui.drag) return; ui.board = b.dataset.b; drawTop(); redraw(); $('#wrap').scrollTop = 0; };
-$('#mode').onclick = e => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === ui.mode) return; ui.mode = b.dataset.m; ui.board = ''; ui.q = ''; $('#q').value = '';
+$('#mode').onclick = e => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === ui.mode) return; ui.mode = b.dataset.m; useMark('board.mode.' + ui.mode); ui.board = ''; ui.q = ''; $('#q').value = '';
   document.body.classList.toggle('stock', ui.mode === 'stock'); $('#mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('#drawer').classList.remove('on'); drawTop(); fit(); redraw(); };
 function redraw(){ if (ui.mode === 'stock') { drawStock(); drawBin(); } else draw(); }
 $('#cats').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; ui.cat = b.dataset.c; drawTop(); draw(); };
 // 搜尋：打注音選字的過程中不重畫（不然每按一個鍵整個白板重畫一次，品項一多就會卡），停手 0.15 秒才找
 let qT = 0, qComp = false;
-const setQ = v => { const q = v.trim().toLowerCase().replace(/^#/, ''); if (q === ui.q) return; ui.q = q; redraw(); };
+let qHit = 0;
+const setQ = v => { const q = v.trim().toLowerCase().replace(/^#/, ''); if (q === ui.q) return; if (q && !ui.q && Date.now() - qHit > 10000) { qHit = Date.now(); useMark('board.search'); } ui.q = q; redraw(); };
 $('#q').addEventListener('compositionstart', () => { qComp = true; });
 $('#q').addEventListener('compositionend', e => { qComp = false; clearTimeout(qT); qT = setTimeout(() => setQ(e.target.value), 60); });
 $('#q').oninput = e => { if (qComp || e.isComposing) return; clearTimeout(qT); qT = setTimeout(() => setQ(e.target.value), 150); };
@@ -722,7 +723,9 @@ let ZONES = ZK.food;   // 現在看的是 🥬 食材 還是 🧽 資材（ui.ki
 const KINDN = { food: '🥬 食材', supply: '🧽 資材' };
 const myKinds = () => SL.kindsFor(B.me);
 const canSwitch = () => myKinds().length > 1 || localStorage.getItem('stkAll') === '1';
-function setKind(k){ ui.kind = k; ZONES = ZK[k]; ui.zone = ''; }
+// 使用紀錄：只在白板上、不經過主程式的動作
+const useMark = k => { try { window.dl.api('usage/hit', { k }).catch(() => {}); } catch (e) {} };
+function setKind(k){ ui.kind = k; ZONES = ZK[k]; ui.zone = ''; useMark('board.kind.' + k); }
 const zoneColor = z => (ZONES.find(x => x[0] === z) || ZONES[0])[2];
 const zoneName = z => (ZONES.find(x => x[0] === z) || ZONES[0])[1];
 const p2 = n => String(n).padStart(2, '0');
@@ -742,6 +745,7 @@ const UNDO = [];
 const usig = it => JSON.stringify([it.batches || [], it.unit || '', SL.packsOf(it), it.plans || []]);
 const undoOf = (it, prev, what) => { UNDO.push({ id: it.id, name: it.name, prev, what, after: null }); if (UNDO.length > 30) UNDO.shift(); drawTop(); return undoLast; };
 async function undoLast(){
+  useMark('board.undo');
   const u = UNDO[UNDO.length - 1]; if (!u) throw new Error('沒有可以復原的了');
   const it = (B.stock || []).find(x => x.id === u.id);
   if (!it || it.deleted) { UNDO.pop(); drawTop(); throw new Error(`「${u.name}」已經不在了，這一步不能復原`); }
@@ -847,7 +851,7 @@ function drawStock(){
 }
 $('#stk').addEventListener('click', async e => {
   const zh = e.target.closest('[data-zh]'); if (zh) { ui.zone = ui.zone ? '' : zh.dataset.zh; drawStock(); return; }
-  const cz = e.target.closest('[data-cz]');
+  const cz = e.target.closest('[data-cz]'); if (cz) useMark('board.catFilter');
   if (cz) { const z = cz.dataset.cz, cats = catsOf(z), all = stockList(z, true), allCats = [...cats, ...(all.some(x => noCat(x, cats)) ? ['未分類'] : [])];
     let sel = catSel(z);
     if (cz.dataset.call) sel = null;
@@ -858,7 +862,7 @@ $('#stk').addEventListener('click', async e => {
   const za = e.target.closest('[data-zadd]'); if (za) { if (!needUnlock()) openStockNew(za.dataset.zadd); return; }
   const card = e.target.closest('.sc'); if (!card || ui.sdragged) return;
   const it = (B.stock || []).find(x => x.id === card.dataset.id); if (!it) return;
-  if (e.target.closest('[data-lv]')) { setLv(it, (lvOf(it) + 1) % SL.levels(it).length); drawStock(); return; }   // 只是換看法，不用解鎖
+  if (e.target.closest('[data-lv]')) { useMark('board.level'); setLv(it, (lvOf(it) + 1) % SL.levels(it).length); drawStock(); return; }   // 只是換看法，不用解鎖
   const d = e.target.closest('[data-d]');
   if (d) { if (needUnlock()) return;
     const dv = +d.dataset.d, t = stkTotal(it); if (dv < 0 && t <= 0) return toast('已經是 0 了');

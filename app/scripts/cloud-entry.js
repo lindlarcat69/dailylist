@@ -171,6 +171,16 @@ const Cloud = {
     const now = new Date().toISOString();
     await setDoc(ref, { name: me.name || '', at: now, [kind]: { ...info, at: now, errs: [...(errs || []), ...old].slice(0, 30) } }, { merge: true });
   },
+  /** 使用紀錄：一天一筆放在 health/{uid}.use（只有管理員讀得到）；超過 15 天的刪掉 */
+  async reportUsage(days, ver) {
+    if (!me) return;
+    const ref = doc(db, 'health', me.uid), cut = new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10);
+    const cur = await getDoc(ref); if (!cur.exists()) return;
+    const args = [];
+    for (const [d, v] of Object.entries(days || {})) args.push(new FieldPath('use', d), { ...v, ver: ver || '' });
+    for (const d of Object.keys(cur.data().use || {})) if (d < cut) args.push(new FieldPath('use', d), deleteField());
+    if (args.length) await updateDoc(ref, ...args);
+  },
   async listHealth() {
     const qs = await getDocs(collection(db, 'health')); const m = {};
     qs.docs.forEach(d => { m[d.id] = d.data(); }); return m;

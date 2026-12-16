@@ -11,6 +11,24 @@ try { autoUpdater = require('electron-updater').autoUpdater; } catch (e) {}
 const path = require('path');
 const fs = require('fs');
 const TEAMBK = () => path.join(DATA_DIR, 'backup', '團隊總備份');
+/* ── 使用紀錄（給管理員看大家怎麼用、哪裡可以改進）──
+   每天一筆：每個功能按了幾次、哪個時段用、改了哪些設定（改之前→之後）、出了幾次錯。
+   開機時上傳昨天的，之後每 3 小時上傳今天到目前的（放在 health/{uid}.use，只有管理員看得到）。 */
+const USE_SKIP = new Set(['state', 'startup', 'health/get', 'health/ack', 'alarm/list', 'board/notes', 'board/init', 'rpc/result', 'cloud/payload', 'cloud/pushed', 'cloud/apply', 'cloud/touch',
+  'prefs/payload', 'prefs/pushed', 'prefs/apply', 'log', 'seen/check', 'teambk/status', 'teambk/needImgs', 'teambk/putImg', 'teambk/img', 'teambk/save', 'backup/status', 'quit/ready', 'usage/get', 'usage/ack', 'info/card', 'asg/sync', 'swipe/check', 'notify', 'tokenize', 'ime/get', 'task/planLabel', 'learn/view', 'promote/check']);
+let useT = null;
+function useDay() { const d = d2s(today()); D.usage = D.usage || {}; const u = D.usage[d] = D.usage[d] || { c: {}, h: Array(24).fill(0), set: [], err: 0 };
+  if (!useT) useT = setTimeout(() => { useT = null; save(); }, 5 * 60 * 1000); return u; }
+function useHitKey(k) { const u = useDay(); u.c[k] = (u.c[k] || 0) + 1; u.h[new Date().getHours()]++; }
+function useHit(key, b) {
+  if (USE_SKIP.has(key)) return;
+  if (key === 'usage/hit') return useHitKey('ui.' + String(b.k || '').slice(0, 40));
+  if (key === 'board/rpc') return useHitKey(b.fn === 'stockOp' ? 'stock.' + ((b.args || [])[1] || '') : 'board.' + b.fn);
+  if (key === 'alarm/act') { const c = ALARMS.get(b.key); return useHitKey(`alarm.${c ? c.phase : '?'}.${b.act}`); }
+  if (key === 'settings') { const s = S(), u = useDay(), v = x => { const t = JSON.stringify(x); return t == null ? '' : t.length > 60 ? t.slice(0, 60) + '…' : t; };
+    for (const [k, val] of Object.entries(b)) if (k in DEFAULT_SETTINGS && !['pos', 'tabY', 'collapsed'].includes(k) && JSON.stringify(s[k]) !== JSON.stringify(val) && u.set.length < 60) u.set.push({ t: new Date().toISOString(), k, from: v(s[k]), to: v(val) }); }
+  useHitKey(key);
+}
 const AS = require('./alarmstep'), { alarmStep } = AS;   // 提醒卡片要不要跳（src/alarmstep.js，有自動測試）
 const SL = require('./stocklib.cjs');   // 庫存算法（跟白板、手機共用）
 // 執行環境資訊
@@ -44,7 +62,8 @@ fs.mkdirSync(BG_DIR, { recursive: true });
 
 const ERRQ = [];   // 還沒回報到雲端的錯誤（給管理者在成員管理看）
 function logError(msg) {
-  if (!/安裝成功|免安裝版：不自動/.test(msg)) { ERRQ.push({ t: new Date().toISOString(), m: String(msg).slice(0, 400) }); if (ERRQ.length > 30) ERRQ.shift(); }
+  if (!/安裝成功|免安裝版：不自動/.test(msg)) { ERRQ.push({ t: new Date().toISOString(), m: String(msg).slice(0, 400) }); if (ERRQ.length > 30) ERRQ.shift();
+    try { const u = useDay(); u.err = (u.err || 0) + 1; if ((u.errs = u.errs || []).length < 10) u.errs.push(String(msg).slice(0, 160)); } catch (e) {} }
   try { fs.appendFileSync(ERR_FILE, `[${new Date().toLocaleString('zh-TW', { hour12: false })}] ${msg}\n`, 'utf8'); } catch (e) {}
 }
 process.on('uncaughtException', e => logError('uncaught: ' + (e && e.stack || e)));
@@ -1550,6 +1569,21 @@ const API = {
   'teambk/folder'() { const dir = TEAMBK(); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
   'backup/folder'() { const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); return { ok: true }; },
   'quit/ready'() { if (quitT) { clearTimeout(quitT); quitT = setTimeout(reallyQuit, Math.max(300, 700 - (Date.now() - quitAt))); } return { ok: true }; },
+  'usage/hit'() { return { ok: true }; },   // 只有畫面上的動作（不經過主程式的），用 useHit 記
+  /** 該上傳的使用紀錄：昨天的（還沒傳完整的話）＋今天到目前的；每 3 小時一次 */
+  'usage/get'() {
+    const td = d2s(today()), yd = d2s(addDays(today(), -1)); D.usage = D.usage || {}; D.usageUp = D.usageUp || {};
+    const needY = D.usage[yd] && !D.usageUp[yd], late = Date.now() - (D.usageUpAt || 0) > 3 * 3600 * 1000;
+    if (!needY && !late) return { due: false };
+    const days = {}; if (needY) days[yd] = D.usage[yd]; if (D.usage[td]) days[td] = D.usage[td];
+    return { due: Object.keys(days).length > 0, days, ver: VERSION };
+  },
+  'usage/ack'(b) {
+    const td = d2s(today()); D.usageUp = D.usageUp || {}; D.usageUpAt = Date.now();
+    for (const d of b.dates || []) if (d < td) D.usageUp[d] = true;   // 過完的那天傳過就不用再傳
+    const cut = d2s(addDays(today(), -15)); for (const k of Object.keys(D.usage || {})) if (k < cut) delete D.usage[k]; for (const k of Object.keys(D.usageUp)) if (k < cut) delete D.usageUp[k];
+    save(); return { ok: true };
+  },
   'log'(b) { logError(String(b.m || '').slice(0, 300)); return { ok: true }; },
   'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}`, today: todaySummary() }, errs: ERRQ.slice().reverse() }; },
   'health/ack'(b) { ERRQ.splice(0, Math.min(+b.n || 0, ERRQ.length)); return { ok: true }; },
@@ -1580,6 +1614,7 @@ ipcMain.handle('api', async (e, name, body) => {
   const key = String(name || '').replace(/^\/?api\//, '');
   const fn = API[key];
   if (!fn) return { ok: false, msg: 'no api ' + key };
+  try { useHit(key, body || {}); } catch (err) {}
   try { return await fn(body || {}); }
   catch (err) { logError(key + '：' + (err.stack || err)); return { ok: false, msg: '程式出錯了，已記錄在 error.log' }; }
 });
@@ -1590,6 +1625,7 @@ if (!app.requestSingleInstanceLock()) { app.quit(); }
 else {
   app.on('second-instance', () => showWindow());
   app.whenReady().then(() => {
+    try { useHitKey('app.start'); } catch (e) {}
     load();
     if (!D.cloud) D.cloud = {};
     if (!D.cloud.device) D.cloud.device = crypto.randomBytes(6).toString('hex');

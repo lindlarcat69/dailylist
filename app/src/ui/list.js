@@ -485,7 +485,7 @@ function openMenu(){
     ${it('intro','👥','團隊功能介紹','',on)}
     ${!on?'<div class="hint" style="padding:6px 10px">登入之後還有白板、庫存、指派、請假交接</div>':''}`;
   m.classList.add('on');
-  m.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{ closeMenu(); const k=b.dataset.m;
+  m.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{ closeMenu(); const k=b.dataset.m; api('/api/usage/hit',{k:'menu.'+k});
     if (k==='board') openBoard(); if (k==='stock') openBoard({mode:'stock'}); if (k==='asg') openAssign(); if (k==='all') openAll();
     if (k==='leave') openLeave(); if (k==='team') openTeamBoard(); if (k==='phone') openPhone(); if (k==='intro') openTeamIntro();
     if (k==='backup'){ SETG.add('backup'); openSettings(); setTimeout(()=>{ const d=document.querySelector('details[data-g=backup]'); if (d) d.scrollIntoView({behavior:'smooth'}); }, 400); } });
