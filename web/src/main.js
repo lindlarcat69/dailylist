@@ -340,6 +340,7 @@ function stkRow(it) {
   const t = SL.total(it), w = SL.expWarn(it, d2s(today()));
   return `<div class="row stk z-${it.zone} ${t <= 0 ? 'zero' : ''}"><div class="tx" data-so="${it.id}"><span class="nm">${catTags(it)}<b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
       ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${esc(fq(it, w.b.qty))}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}
+      ${(e => e ? `<small style="color:${e.need ? '#B23A1C' : '#3A6A3A'}">📉 估計剩 ${esc(fq(it, e.est))}${e.left !== Infinity ? `・${e.left} 天` : ''}${it.ordered ? '・🛒 已叫貨' : e.need ? '・該叫貨了' : ''}</small>` : '')(SL.stockEst(it, d2s(today()), (CATCFG || {}).off))}
       ${(pl => pl ? `<small style="color:${pl.after < 0 ? '#B23A1C' : '#3A5A8C'}">⏳ ${mdS(pl.first.date)} 預計 -${esc(fq(it, pl.first.qty))}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</small>` : '')(SL.planLine(it))}</div>
     <button class="qb" data-sd="-1" data-id="${it.id}">－</button><button class="qn ${t <= 0 ? 'zero' : ''} ${hasPk(it) ? 'pk' : ''}" data-sq="${it.id}">${fqH(it, t)}</button><button class="qb" data-sd="1" data-id="${it.id}">＋</button></div>`;
 }
@@ -353,6 +354,9 @@ function stockSheet(it, focusRecount) {
     ${locked ? `<div class="lockbar">🔒 只能看，要改先按<button class="ghost sm unl" id="shUnl">🔓 開始盤點</button></div>` : ''}
     <div class="ptot"><span class="pq">${fqH(it, SL.total(it))}</span>${hasPk(it) ? `<span class="lvs">${SL.levels(it).map((l, i) => `<button type="button" data-plv="${i}" class="${lvOf(it) === i ? 'on' : ''}">${esc(l.u)}</button>`).join('')}</span>` : ''}</div>
     ${hasPk(it) ? `<div class="muted" style="font-size:.8rem">${esc(SL.packText(it))}，共 ${SL.total(it)} ${esc(it.unit || '')}</div>` : ''}
+    ${(e => e ? `<div class="useest ${e.need ? 'neg' : ''}">📉 照用量估計大約剩 <b>${esc(fq(it, e.est))}</b>${e.left !== Infinity ? `，還能用 ${e.left} 個上班日（約 ${mdS(e.out)} 用完）` : ''}<br><small>${esc(SL.useText(it))}；剩 ${esc(fq(it, e.warn))} 時提醒叫貨</small></div>` : '')(SL.stockEst(it, td, (CATCFG || {}).off))}
+    ${it.ordered ? `<p class="muted" style="margin:4px 0">🛒 ${esc(it.ordered.by || '')} ${mdS(String(it.ordered.at).slice(0, 10))} 已經叫貨了（進貨後自動清掉）</p>` : ''}
+    ${SL.useOf(it) ? `<button class="ghost sm ${(it.watch || []).some(w => w.u === me.uid) ? 'on' : ''}" id="shW8" style="margin:2px 0 6px">${(it.watch || []).some(w => w.u === me.uid) ? '🔔 你會收到叫貨提醒（按一下取消）' : '🔕 需要叫貨提醒嗎？（提醒會跳在電腦版）'}</button>` : ''}
     <div class="muted" style="font-size:.85rem">每一批（用掉時先扣最上面的）</div>
     ${bs.length ? bs.map(b => { const l = b.exp ? SL.daysLeft(b.exp, td) : null;
       return `<div class="row" style="background:#fff;margin:0"><div class="tx"><span class="nm">${mdS(b.in)} 進貨 ${esc(fq(it, b.qty))}</span>
@@ -378,6 +382,8 @@ function stockSheet(it, focusRecount) {
   m.classList.add('on');
   m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
   $('#siX').onclick = () => m.classList.remove('on');
+  const w8 = $('#shW8'); if (w8) w8.onclick = async () => { const on = !(it.watch || []).some(w => w.u === me.uid);
+    if (await stockOp(it.id, 'watch', { uid: me.uid, name: me.name || '', on })) { toast(on ? '🔔 快沒了會在電腦版提醒你叫貨' : '🔕 不會再提醒你這個品項'); m.classList.remove('on'); } };
   m.querySelectorAll('[data-plv]').forEach(b => b.onclick = () => { setLv(it, +b.dataset.plv); render(); stockSheet(it); });
   ['rcQ', 'siQ', 'spQ'].forEach(id => qtyLive(id, it));
   if (focusRecount) setTimeout(() => { const h = $('#rcH'); if (h) h.scrollIntoView({ block: 'start' }); }, 50);

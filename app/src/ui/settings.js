@@ -20,6 +20,17 @@ async function autoBackup(){
 }
 setTimeout(autoBackup, 90*1000); setInterval(autoBackup, 3*3600*1000);   // 沒登入的也會備份自己的清單
 let BKV = null;   // 正在看的那份備份
+/* 🔔 我訂的叫貨提醒：在白板的品項裡按「需要叫貨提醒」的，都列在這裡，可以一次取消 */
+function drawWatch(){
+  const box = $('#wtBox'); if (!box) return; const me = Cloud.current() || {}, td = todayStr(), off = (STKCAT || {}).off;
+  const mine = (STK || []).filter(x => !x.deleted && (x.watch || []).some(w => w.u === me.uid));
+  box.innerHTML = mine.length ? mine.map(x => { const e = SL.stockEst(x, td, off);
+      return `<div class="set"><div>${esc(x.name)}${x.spec?` <small style="display:inline">${esc(x.spec)}</small>`:''}<small>${esc(x.site)}・${e ? `估計剩 ${esc(SL.fmtQty(x, e.est))}${e.need ? '・該叫貨了' : ''}${x.ordered ? '・🛒 已叫貨' : ''}` : '還沒設每天用量（不會提醒）'}</small></div><button class="mini" data-unw="${esc(x.id)}">取消提醒</button></div>`; }).join('')
+    : '<div class="hint">還沒有。在白板的庫存打開品項，按「🔕 需要叫貨提醒嗎？」就會加到這裡。</div>';
+  box.querySelectorAll('[data-unw]').forEach(b => b.onclick = async () => { b.disabled = true;
+    try { await Cloud.stockOp(b.dataset.unw, 'watch', { uid: me.uid, on: false, today: td }); toast('取消了'); } catch(e){ toast('沒取消到：' + e.message, true); b.disabled = false; return; }
+    setTimeout(drawWatch, 600); });
+}
 /* ── 🗂 團隊總備份（只有管理者）：打開時、之後每 3 小時、關掉前各備一次，跟上一份一樣就不存，留 30 天 ──
    庫存、便籤本來就在管理者這台（0 次讀取）；每個人的清單、指派、成員一天讀一次；圖片每張只下載一次 */
 let TBV = null, TBK = 'n';
@@ -183,6 +194,7 @@ function openSettings(){
       ${S.aiOn?`<button class="mini" id="stKeyX">移除金鑰</button>`:`<div class="line"><input class="inp" id="stKey" type="password" placeholder="貼上個人 Gemini 金鑰（AIza 或 AQ. 開頭）"><button class="mini pri" id="stKeyGo">儲存</button></div>
       <button class="mini" id="stGuide">不知道在哪？點我，一步一步帶你拿</button>`}
       <div class="hint">金鑰用的是你自己 Google 帳號的免費額度。輸入的句子會送到 Google 處理，請不要打學生或同事的個資。</div>`)}
+    ${(window.Cloud&&Cloud.current()) ? G('watch','🔔 我訂的叫貨提醒','快沒了會問你「叫貨了嗎？」的品項',`<div id="wtBox"></div>`) : ''}
     ${G('backup','💾 備份','每週自動備份、找回刪掉的東西',`<div id="bkBox"><div class="hint">讀取中…</div></div>`)}
     ${((window.Cloud&&Cloud.current())||{}).role==='admin' ? G('teambk','🗂 團隊總備份','全團隊每天一份，只有管理者看得到',`<div id="tbBox"><div class="hint">讀取中…</div></div>`) : ''}
     ${G('other','⚙ 其他','開機、更新、說明',`
@@ -193,8 +205,8 @@ function openSettings(){
       <button class="mini" id="stTour">再看一次新手導覽</button>
       <div class="line"><button class="mini" id="stData" style="flex:1">打開紀錄資料夾</button><button class="mini" id="stQuit" style="flex:1;color:#8A2F17">結束程式</button></div>`)}
     <div class="hint" style="text-align:center">每日工作清單 v${esc(S.version)}　${esc(S.credit||'')}・程式製作 Claude${S.ab?`（${String.fromCharCode(21407,20316,32773)}：${esc(S.ab)}）`:''}　｜　完成紀錄在「紀錄資料夾」裡的 完成紀錄.csv<br>白板、庫存、指派、請假交接這些功能在上面的「⋯」</div>`, '');
-  document.querySelectorAll('details.sg').forEach(d=>d.ontoggle=()=>{ d.open?SETG.add(d.dataset.g):SETG.delete(d.dataset.g); if (d.open && d.dataset.g==='backup') drawBackup(); if (d.open && d.dataset.g==='teambk') drawTeamBk(); });
-  if (SETG.has('backup')) drawBackup(); if (SETG.has('teambk')) drawTeamBk();
+  document.querySelectorAll('details.sg').forEach(d=>d.ontoggle=()=>{ d.open?SETG.add(d.dataset.g):SETG.delete(d.dataset.g); if (d.open && d.dataset.g==='backup') drawBackup(); if (d.open && d.dataset.g==='teambk') drawTeamBk(); if (d.open && d.dataset.g==='watch') drawWatch(); });
+  if (SETG.has('backup')) drawBackup(); if (SETG.has('teambk')) drawTeamBk(); if (SETG.has('watch')) drawWatch();
   const put = async (k,v)=>{ S.settings[k]=v; applyLook(); await api('/api/settings',{[k]:v}); };
   const sn=$('#stName'); if (sn) sn.onchange=async ev=>{ const v=ev.target.value.trim(); if (c.uid) await put('nick', v===s.name?'':v); else { await put('name', v); await put('nick', ''); } render(); toast(v?`好，之後叫你「${v}」`:'改回用登入的名字'); };
   { const si=$('#stIme'); if (si) si.onclick=async()=>{ const on=!window.IMEC; toast(on?'打開輸入法相容模式，清單會重開一次…':'關掉輸入法相容模式，清單會重開一次…'); await api('/api/ime/set',{on}); }; }

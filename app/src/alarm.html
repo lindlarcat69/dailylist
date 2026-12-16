@@ -67,6 +67,8 @@ function label(c){
     return { tag:esc(c.tag||''), l:many?'全部看':'打開清單', r:'知道了', sl:many?'全部看':'打開', sr:'知道了', sub:esc(c.label||''), hint: many ? '往右滑：都知道了　往左滑：一則一則看' : '往右滑：知道了　往左滑：打開清單看看' }; }
   if (c.phase==='stock') return { tag:`📦 ${c.stage===2?'已到期':'快到期'}・${esc(c.site||'')}`, l:'還有', r:'用完了', sl:'還有', sr:'用完了', sub:esc(c.label||''),
     hint: c.stage===2 ? '往右滑：這批用完了（清掉）　往左滑：還有（不再提醒，卡片標紅色）' : '往右滑：這批用完了（清掉）　往左滑：還有（到期當天再問一次）' };
+  if (c.phase==='order') return { tag:`🛒 該叫貨了・${esc(c.site||'')}`, l:'還沒叫', r:'叫了', sl:'還沒', sr:'叫了', sub:esc(c.label||''),
+    hint:'往右滑：已經叫貨了（大家的提醒都會收起來，進貨後自動清掉）　往左滑：還沒叫，加一件今天要做的「叫貨」' };
   if (c.phase==='update') return { tag:'⬆ 有新版本', l:'下班再裝', r:'現在更新', sl:'下班再裝', sr:'更新', hint:'往右滑：現在更新，幾秒後自動重開　往左滑：今天不再問，下班關機時會自己裝好' };
   if (c.phase==='detect') return { tag:'🔍 看起來你做完了？', l:'還沒', r:'做完了', sl:'還沒', sr:'打勾', hint:`剛剛用完「${esc(c.label||'')}」。往右滑：打勾　往左滑：還沒做完` };
   if (c.phase==='overdue') return { tag:'⏰ 已逾時，還沒完成', l:'知道了', r:'已經完成', sl:'知道了', sr:'完成', hint:`截止時間 ${c.due} 已經過了。往右滑：其實做完了　往左滑：知道了` };
@@ -114,7 +116,7 @@ function draw(){
   function act(right){
     if (!right && (c.phase==='remind' || c.phase==='final')) return pick();
     if (busy) return; busy=true; setX(right?520:-520,true);
-    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : c.phase==='update' ? 'later' : c.phase==='stock' ? 'ack' : c.phase==='updfail' ? 'later' : 'snooze');
+    const a = right ? 'done' : (c.phase==='overdue' ? 'dismiss' : c.phase==='detect' ? 'notyet' : c.phase==='update' ? 'later' : c.phase==='stock' ? 'ack' : c.phase==='order' ? 'notyet' : c.phase==='updfail' ? 'later' : 'snooze');
     setTimeout(async()=>{ await window.dl.api('alarm/act',{key:c.key, act:a}); busy=false; }, 260);
   }
 }

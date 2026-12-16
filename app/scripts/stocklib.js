@@ -76,7 +76,7 @@ export function planLine(it) {
 }
 
 /* ── 所有改庫存的動作都走這一份（電腦、白板、手機共用），順便記下異動紀錄 ── */
-const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除', packs: '改單位／包裝' };
+const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除', packs: '改單位／包裝', ordered: '已叫貨', use: '改每天用量' };
 export const HIST_MAX = 40;
 export function pushHist(hist, e) { return [e, ...(hist || [])].slice(0, HIST_MAX); }
 /**
@@ -108,6 +108,10 @@ export function applyOp(cur, op, a, who, today) {
     if (r.f !== 1) { out.batches = r.batches; out.plans = r.plans; }
     note = `${packText(cur) || cur.unit || '（空）'} → ${packText(r) || r.unit || '（空）'}${r.f !== 1 ? `（數量 ×${r3(r.f)}）` : ''}`;
   }
+  else if (op === 'watch') {   // 🔔 需要叫貨提醒：按的人才收得到；不算異動
+    const w = (cur.watch || []).filter(x => x.u !== a.uid); if (a.on) w.push({ u: a.uid, n: a.name || '' }); out.watch = w; return out; }
+  else if (op === 'ordered') { out.ordered = a.on ? { at: now, by: who || '' } : null; note = a.on ? '進貨後自動清掉' : ''; }
+  else if (op === 'use') { const u = cleanUse(a.use); out.use = u; note = u ? useText({ ...cur, use: u }) : '不用了'; }
   else if (op === 'adjust') out.batches = adjust(bs, a.delta, today);
   else if (op === 'set') out.batches = setTotal(bs, a.n, today);
   else if (op === 'add') { out.batches = addBatch(bs, a.b); note = a.b.exp ? `效期 ${a.b.exp}` : ''; }
@@ -116,10 +120,56 @@ export function applyOp(cur, op, a, who, today) {
   else if (op === 'editBatch') out.batches = bs.map(b => b.id === a.bid ? { ...b, ...a.patch, qty: Math.max(0, +a.patch.qty || 0) } : b).filter(b => b.qty > 0);
   else throw new Error('不認得的動作：' + op);
   const after = out.batches ? total({ batches: out.batches }) : before;
+  if (out.batches) out.qAt = now;   // 數量動過：用量的估計從這時候重新算
+  if (cur.ordered && (op === 'add' || after > before)) out.ordered = null;   // 進貨了：「已叫貨」自動清掉
   // 異動紀錄另外存（stocklog），不再塞在品項裡，打開庫存才不會連紀錄一起下載
   out._log = { at: now, by: who || '', op, what: OP_NAME[op] || op, from: before, to: after, note };
   return out;
 }
+/* ── 用量和叫貨提醒（只是估計，不會真的扣庫存）──
+   use = { q: 每次用多少（最小單位）, n: 每幾, per: 'd' 天｜'w' 週｜'m' 月, lead: 叫貨到到貨要幾個上班日, warn: 手動的預警數量（不填就用 lead × 每天用量）}
+   上班日 = 週一到週五，扣掉「不開伙的日子」（寒暑假、國定假日），加回補班日。off = { ranges: [{from, to, note}], work: ['YYYY-MM-DD'] } */
+const PER_DAYS = { d: 1, w: 5, m: 21 };   // 一週 5 個上班日、一個月大約 21 個
+export const USE_PER = [['d', '天'], ['w', '週'], ['m', '個月']];
+function cleanUse(u) {
+  if (!u) return null; const q = r3(+u.q || 0), n = Math.max(1, Math.round(+u.n || 1)), per = PER_DAYS[u.per] ? u.per : 'd';
+  if (!(q > 0)) return null;
+  const lead = Math.max(0, Math.round(+u.lead || 0)), warn = u.warn === '' || u.warn == null || isNaN(+u.warn) ? null : Math.max(0, r3(+u.warn));
+  return { q, n, per, lead, warn };
+}
+export const useOf = it => cleanUse(it && it.use);
+/** 每個上班日大約用多少（最小單位） */
+export const useRate = it => { const u = useOf(it); return u ? u.q / (u.n * PER_DAYS[u.per]) : 0; };
+export function isWorkday(ds, off) {
+  const o = off || {}; if ((o.work || []).includes(ds)) return true;
+  const w = new Date(ds + 'T00:00:00').getDay(); if (w === 0 || w === 6) return false;
+  return !(o.ranges || []).some(r => r.from && ds >= r.from && ds <= (r.to || r.from));
+}
+const nextDs = ds => { const d = new Date(ds + 'T00:00:00'); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/** from 之後（不含 from）到 to（含）有幾個上班日 */
+export function workdaysBetween(from, to, off) { let n = 0, d = from; for (let i = 0; i < 800 && d < to; i++) { d = nextDs(d); if (isWorkday(d, off)) n++; } return n; }
+/** 從 from 往後數第 n 個上班日是哪天 */
+export function addWorkdays(from, n, off) { let d = from, k = 0; for (let i = 0; i < 2000 && k < n; i++) { d = nextDs(d); if (isWorkday(d, off)) k++; } return d; }
+/** 「每天用 16 箱」「每 5 個月用 1 罐」 */
+export function useText(it) {
+  const u = useOf(it); if (!u) return '';
+  const per = Object.fromEntries(USE_PER)[u.per], q = fmtQty(it, u.q);
+  return `${u.n === 1 ? (u.per === 'd' ? '每天' : u.per === 'w' ? '每週' : '每個月') : `每 ${u.n} ${per}`}用 ${q}${u.lead ? `，叫貨 ${u.lead} 天到` : ''}`;
+}
+/**
+ * 照用量估計現在大約剩多少（數量最後一次變動之後，每個上班日扣一次）。沒設用量就回傳 null。
+ * { est 估計剩多少, rate 每個上班日用量, warn 剩這麼多就該叫貨, left 還能撐幾個上班日, out 大約哪天用完, need 該叫貨了沒（已叫貨的不算）}
+ */
+export function stockEst(it, today, off) {
+  const u = useOf(it); if (!u) return null;
+  const rate = useRate(it), from = String(it.qAt || it.updated || it.created || today).slice(0, 10);
+  const days = from < today ? workdaysBetween(from, today, off) : 0;
+  const est = Math.max(0, r3(total(it) - rate * days));
+  const warn = u.warn != null ? u.warn : r3(rate * u.lead);
+  const left = rate > 0 ? Math.floor(est / rate + 1e-9) : Infinity;
+  return { est, rate, warn, left, out: left === Infinity ? '' : addWorkdays(today, left, off), need: est <= warn && !it.ordered, days };
+}
+
 /* ── 包裝換算 ──
    品項的 unit 是「最小單位」，數量（每一批、預計扣除、紀錄）一律用最小單位存。
    packs 是比它大的包裝，從大排到小：[{u:'箱', n:10}, {u:'包', n:20}] = 1 箱有 10 包、1 包有 20 顆（unit = 顆）。最多兩層（加上最小單位共三層）。 */

@@ -605,8 +605,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'updfail' ? '⚠ ' + card.name : card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.phase === 'updfail' ? card.label : card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'updfail' ? '⚠ ' + card.name : card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'order' ? `🛒 該叫貨了：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'updfail' ? card.label : card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'order' ? `${card.label}。叫貨了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -1118,9 +1118,21 @@ function stockCheck() {
       infoCard('⚠ 預計扣除不夠', `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`, `${it.site}・${mdS(l.date)} 原本要扣 ${SL.fmtQty(it, l.qty)}，只扣到 ${SL.fmtQty(it, l.took)}，不夠 ${SL.fmtQty(it, +(l.qty - l.took).toFixed(3))}，記得進貨或盤點`);
     }
   }
-  // 別人已經回答了 → 這台的卡片拿掉
+  // 🛒 叫貨提醒：照每天用量估計，剩到預警數量就問「叫貨了嗎？」——只問有按「🔔 需要叫貨提醒」的人，一天問一次
+  const off = (BOARD.cats || {}).off;
+  for (const it of BOARD.stock || []) {
+    if (it.deleted || !(it.watch || []).some(w => w.u === me.uid)) continue;
+    const e = SL.stockEst(it, ds, off); if (!e || !e.need) continue;
+    const key = `order|${it.id}|${ds}`; valid.add(key);
+    if (ALARMS.has(key) || wasSeen(key)) continue; markSeen(key);
+    showAlarm({ key, id: '__order', occ: ds, phase: 'order', item: it.id,
+      name: `${it.name}${it.spec ? '（' + it.spec + '）' : ''}`,
+      label: `估計剩 ${SL.fmtQty(it, e.est)}${e.left !== Infinity ? `，大約還能用 ${e.left} 天（${mdS(e.out)} 用完）` : ''}；${SL.useText(it)}`,
+      site: it.site, note: '', remind: '', due: '', action: false });
+  }
+  // 別人已經回答了（或已經有人叫貨了）→ 這台的卡片拿掉
   let gone = false;
-  for (const k of [...ALARMS.keys()]) if (k.startsWith('stk|') && !valid.has(k)) { ALARMS.delete(k); gone = true; }
+  for (const k of [...ALARMS.keys()]) if ((k.startsWith('stk|') || k.startsWith('order|')) && !valid.has(k)) { ALARMS.delete(k); gone = true; }
   if (gone) sendAlarms();
   for (const k of Object.keys(D.stkShown)) if (D.stkShown[k] < d2s(addDays(today(), -30))) delete D.stkShown[k];
 }
@@ -1384,6 +1396,15 @@ const API = {
       if (b.act === 'open') { openBoard(); return { ok: true }; }
       const args = b.act === 'done' ? [card.item, 'used', { bid: card.batch, today: d2s(today()) }] : [card.item, 'ack', { bid: card.batch, stage: card.stage, today: d2s(today()) }];
       send({ kind: 'rpc', id: 0, fn: 'stockOp', args });
+      dropAlarm(b.key); return { ok: true };
+    }
+    if (card.phase === 'order') {
+      // 右滑：叫了（大家的提醒都會收起來，進貨後自動清掉）；左滑：還沒 → 加一件今天要做的「叫貨」
+      if (b.act === 'open') { openBoard(); return { ok: true }; }
+      if (b.act === 'done') send({ kind: 'rpc', id: 0, fn: 'stockOp', args: [card.item, 'ordered', { on: true, today: d2s(today()) }] });
+      else { const name = `叫貨：${card.name}`, ds = d2s(today());
+        if (!D.tasks.some(t => t.name === name && t.freq === 'once' && t.date === ds)) {
+          D.tasks.push(mkTask(name, 'once', { date: ds, note: card.label, mtime: Date.now() })); save(); markDirty(); send({ kind: 'refresh' }); } }
       dropAlarm(b.key); return { ok: true };
     }
     if (card.phase === 'update') {

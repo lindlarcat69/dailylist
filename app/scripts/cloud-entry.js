@@ -366,7 +366,13 @@ const Cloud = {
   },
   /** 小類設定（每一欄的小類清單） */
   watchStockCats(cb) { return onSnapshot(doc(db, 'meta', 'stockcats'), d => cb(d.exists() ? d.data() : null), () => cb(null)); },
-  async saveStockCats(zones) { await setDoc(doc(db, 'meta', 'stockcats'), { zones, updated: new Date().toISOString(), by: me.name || '' }); },
+  async saveStockCats(zones) { await setDoc(doc(db, 'meta', 'stockcats'), { zones, updated: new Date().toISOString(), by: me.name || '' }, { mergeFields: ['zones', 'updated', 'by'] }); },
+  /** 不開伙的日子（寒暑假、國定假日、補班日）：用量估計不算這些天。所有據點共用，只有管理員能改 */
+  async saveOffDays(off) {
+    const ranges = (off.ranges || []).filter(r => /^\d{4}-\d\d-\d\d$/.test(r.from || '')).map(r => ({ from: r.from, to: r.to && r.to >= r.from ? r.to : r.from, note: String(r.note || '').slice(0, 30) }));
+    const work = [...new Set((off.work || []).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)))].sort();
+    await setDoc(doc(db, 'meta', 'stockcats'), { off: { ranges, work }, offAt: new Date().toISOString(), offBy: me.name || '' }, { mergeFields: ['off', 'offAt', 'offBy'] });
+  },
   /** 到了預計扣除的日子就自動扣（交易保證只扣一次，誰先看到誰扣） */
   autoPlans(list) {
     const d = new Date(), td = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

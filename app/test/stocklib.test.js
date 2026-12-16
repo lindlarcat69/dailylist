@@ -206,3 +206,56 @@ test('單位打小寫 k 會變成大家在用的 K', () => {
   const ul = SL.unitList([{ unit: 'K' }, { unit: 'K' }, { unit: 'k' }, { unit: '罐', packs: [{ u: '箱', n: 12 }] }]);
   assert.equal(ul[0], 'K'); assert.deepEqual(ul.slice(1).sort(), ['箱', '罐'].sort()); assert.equal(ul.length, 3);   // k 併進 K
 });
+
+/* ── 用量和叫貨提醒（估計） ── */
+test('上班日：六日不算、不開伙的日子不算、補班要算', () => {
+  // 2026-12-14 是週一
+  assert.equal(SL.isWorkday('2026-12-14'), true);
+  assert.equal(SL.isWorkday('2026-12-19'), false);   // 週六
+  assert.equal(SL.isWorkday('2026-12-19', { work: ['2026-12-19'] }), true);   // 補班
+  assert.equal(SL.isWorkday('2027-01-25', { ranges: [{ from: '2027-01-20', to: '2027-02-10', note: '寒假' }] }), false);
+  assert.equal(SL.workdaysBetween('2026-12-14', '2026-12-21'), 5);   // 週二到下週一：二三四五一
+  assert.equal(SL.addWorkdays('2026-12-17', 2), '2026-12-21');       // 週四往後兩個上班日：週五、下週一
+});
+test('洗潔精：一天用 16、現在 80、叫貨 2 天到 → 剩 32 就提醒', () => {
+  const it = { unit: '箱', batches: [{ id: 'b', qty: 80 }], qAt: '2026-12-14T08:00:00', use: { q: 16, n: 1, per: 'd', lead: 2 } };
+  const e0 = SL.stockEst(it, '2026-12-14');
+  assert.equal(e0.est, 80); assert.equal(e0.warn, 32); assert.equal(e0.need, false); assert.equal(e0.left, 5);
+  assert.equal(SL.stockEst(it, '2026-12-16').est, 48); assert.equal(SL.stockEst(it, '2026-12-16').need, false);
+  const e3 = SL.stockEst(it, '2026-12-17');   // 週一盤點 → 週二、三、四各用 16
+  assert.equal(e3.est, 32); assert.equal(e3.need, true); assert.equal(e3.left, 2); assert.equal(e3.out, '2026-12-21');
+  assert.equal(SL.stockEst({ ...it, ordered: { at: 'x', by: '黃杰' } }, '2026-12-17').need, false);   // 已叫貨就不提醒
+  assert.equal(SL.stockEst(it, '2026-12-25').est, 0);   // 不會變負的
+});
+test('估計：週末和寒假不扣', () => {
+  const it = { unit: '箱', batches: [{ id: 'b', qty: 80 }], qAt: '2026-12-18T08:00:00', use: { q: 16, n: 1, per: 'd', lead: 2 } };   // 週五
+  assert.equal(SL.stockEst(it, '2026-12-20').est, 80);   // 週六日不算
+  assert.equal(SL.stockEst(it, '2026-12-21').est, 64);
+  assert.equal(SL.stockEst(it, '2026-12-23', { ranges: [{ from: '2026-12-21', to: '2026-12-31' }] }).est, 80);
+});
+test('每 5 個月用 1 罐：平均每個上班日 1/105', () => {
+  const it = { unit: '罐', batches: [{ id: 'b', qty: 2 }], qAt: '2026-12-14', use: { q: 1, n: 5, per: 'm', lead: 5 } };
+  assert.ok(Math.abs(SL.useRate(it) - 1 / 105) < 1e-9);
+  assert.equal(SL.useText(it), '每 5 個月用 1 罐，叫貨 5 天到');
+  assert.equal(SL.useText({ unit: '箱', use: { q: 16, n: 1, per: 'd', lead: 2 } }), '每天用 16 箱，叫貨 2 天到');
+});
+test('手動預警數量會蓋過自動算的', () => {
+  const it = { unit: '箱', batches: [{ id: 'b', qty: 40 }], qAt: '2026-12-14', use: { q: 16, n: 1, per: 'd', lead: 2, warn: 50 } };
+  const e = SL.stockEst(it, '2026-12-14'); assert.equal(e.warn, 50); assert.equal(e.need, true);
+});
+test('沒設用量：不估計', () => { assert.equal(SL.stockEst({ unit: '包', batches: [] }, '2026-12-14'), null); });
+test('叫貨提醒：按了才收得到、可以取消；已叫貨進貨後自動清掉；數量動過就重新估計', () => {
+  const cur = { unit: '箱', batches: [{ id: 'b', qty: 30 }], use: { q: 16, n: 1, per: 'd', lead: 2 } };
+  const w1 = SL.applyOp(cur, 'watch', { uid: 'u1', name: '黃杰', on: true }, '黃杰', '2026-12-17');
+  assert.deepEqual(w1.watch, [{ u: 'u1', n: '黃杰' }]); assert.equal(w1._log, undefined);   // 訂提醒不寫進異動紀錄
+  assert.deepEqual(SL.applyOp({ ...cur, ...w1 }, 'watch', { uid: 'u1', on: false }, '黃杰', '2026-12-17').watch, []);
+  const o = SL.applyOp(cur, 'ordered', { on: true }, '黃杰', '2026-12-17'); assert.equal(o.ordered.by, '黃杰'); assert.equal(o._log.what, '已叫貨');
+  const add = SL.applyOp({ ...cur, ...o }, 'add', { b: { in: '2026-12-19', qty: 100, exp: '' } }, '小美', '2026-12-19');
+  assert.equal(add.ordered, null); assert.ok(add.qAt);
+  const plan = SL.applyOp({ ...cur, ...o }, 'plan', { p: { date: '2026-12-20', qty: 1 } }, '小美', '2026-12-19');
+  assert.equal(plan.qAt, undefined); assert.equal('ordered' in plan, false);   // 沒動到數量
+});
+test('設用量：數字不對就當作沒設', () => {
+  assert.equal(SL.applyOp({ batches: [] }, 'use', { use: { q: 0 } }, 'x', '2026-12-17').use, null);
+  assert.deepEqual(SL.applyOp({ batches: [] }, 'use', { use: { q: '16', n: '1', per: 'd', lead: '2', warn: '' } }, 'x', '2026-12-17').use, { q: 16, n: 1, per: 'd', lead: 2, warn: null });
+});
