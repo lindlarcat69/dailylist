@@ -480,10 +480,13 @@ function createWindow() {
   });
   win.on('close', e => { if (!quitting) { e.preventDefault(); requestQuit(); } });
   if (IS_WIN) {
+    // 關機／登出時絕對不要裝更新：安裝程式會先刪掉舊版再裝新版，關機到一半被砍掉，隔天程式就不見了（學校電腦每天都這樣）。
+    // 下載好的新版留到下次打開清單時再裝。
     win.on('query-session-end', e => {
-      if (shouldBlock()) { e.preventDefault(); requestSwipe('shutdown'); }
+      if (shouldBlock()) { e.preventDefault(); requestSwipe('shutdown'); return; }
+      noInstallOnQuit();
     });
-    win.on('session-end', () => { quitting = true; save(); });
+    win.on('session-end', () => { noInstallOnQuit(); quitting = true; save(); });
   }
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   screen.on('display-metrics-changed', () => { if (win) win.setBounds(collapsed ? collapsedBounds() : expandedBounds()); });
@@ -978,6 +981,8 @@ function updFailCard(v) {
 function setupUpdater() {
   if (!autoUpdater || !app.isPackaged) return;
   if (D.updTry && D.updTry.v === VERSION) { logError(`自動更新：v${VERSION} 安裝成功`); delete D.updTry; save(); }
+  const verLE = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return true; };
+  if (D.updPending && verLE(D.updPending, VERSION)) { delete D.updPending; save(); }   // 已經裝好了
   // 更新檔放在固定的網址（學校網路只要允許這一個網址，不會每版都換路徑）
   try { autoUpdater.setFeedURL({ provider: 'generic', url: 'https://lindlarcat69.github.io/dailylist/update' }); } catch (e) { logError('更新網址：' + e); }
   if (PORTABLE) {
@@ -996,7 +1001,7 @@ function setupUpdater() {
   autoUpdater.on('update-available', info => { if (startupWindow) send({ kind: 'updating', version: info.version }); });
   autoUpdater.on('download-progress', p => { if (startupWindow) send({ kind: 'updatingProgress', percent: Math.round(p.percent || 0) }); });
   autoUpdater.on('update-downloaded', info => {
-    updateReady = info.version;
+    updateReady = info.version; if (D.updPending !== info.version) { D.updPending = info.version; save(); }
     if (updTried(info.version) >= 2) { send({ kind: 'updatingFailed' }); updFailCard(info.version); return; }
     if (startupWindow) {
       markTry(info.version);
@@ -1017,6 +1022,7 @@ function setupUpdater() {
   // 想馬上更新的人：齒輪 › 其他 ›「檢查更新」，隨時都可以。
   const soon = () => {
     const now = new Date(), td = d2s(now);
+    if (D.updPending && startupWindow) { check(); return; }   // 上次關機前下載好、還沒裝的：一打開就裝（快取裡已經有，不用再下載）
     if (D.autoChk === td || now.getHours() < 6) return;
     D.autoChk = td; save(); check();
   };
@@ -1033,6 +1039,7 @@ function askUpdate() {
   const key = 'update|' + updateReady; if (ALARMS.has(key)) return;
   showAlarm({ key, id: '__update', occ: updateReady, phase: 'update', name: `新版本 v${updateReady} 準備好了`, note: '', remind: '', due: '', action: false });
 }
+function noInstallOnQuit() { try { if (autoUpdater) autoUpdater.autoInstallOnAppQuit = false; } catch (e) {} }
 function installUpdate() { markTry(updateReady); quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
 
 // ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
