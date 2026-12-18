@@ -970,6 +970,9 @@ const ZIP_URL = 'https://lindlarcat69.github.io/dailylist/update/DailyList-Porta
 // 免安裝版（USB 拷貝的資料夾）：旁邊沒有安裝程式留下的解除安裝檔，就不自動安裝，只提醒有新版
 const PORTABLE = (() => { try { return process.platform === 'win32' && app.isPackaged && !fs.readdirSync(path.dirname(process.execPath)).some(f => /^Uninstall /i.test(f)); } catch (e) { return false; } })();
 const updTried = v => (D.updTry && D.updTry.v === v) ? D.updTry.n : 0;
+/* 更新紀錄（驗證「關機時裝更新會把程式弄壞」用）：每一步都記下來，跟健康回報一起傳，成員管理看得到。
+   dl 下載好　start 剛打開就裝　click 按了更新　quit 正常關掉時裝　skip 關機時跳過不裝　ok 新版開起來了　manual 沒經過自動更新就換了版本（多半是手動重裝） */
+function updLog(e, v) { D.updLog = (D.updLog || []).concat({ t: new Date().toISOString(), e, v: v || '' }).slice(-12); save(); }
 function markTry(v) { D.updTry = { v, n: updTried(v) + 1, at: Date.now(), from: VERSION }; logError(`自動更新：第 ${D.updTry.n} 次安裝 v${v}（目前 v${VERSION}）`); save(); }
 function updFailCard(v) {
   const key = 'updfail|' + v; if (ALARMS.has(key) || Date.now() < updLater) return;
@@ -983,6 +986,10 @@ function setupUpdater() {
   if (D.updTry && D.updTry.v === VERSION) { logError(`自動更新：v${VERSION} 安裝成功`); delete D.updTry; save(); }
   const verLE = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return true; };
   if (D.updPending && verLE(D.updPending, VERSION)) { delete D.updPending; save(); }   // 已經裝好了
+  if (D.lastVer !== VERSION) {   // 這次打開的版本跟上次不一樣：是自動更新裝的，還是手動重裝的
+    const viaUpd = (D.updLog || []).some(x => x.v === VERSION && ['start', 'click', 'quit'].includes(x.e));
+    updLog(viaUpd ? 'ok' : 'manual', VERSION); D.lastVer = VERSION; save();
+  }
   // 更新檔放在固定的網址（學校網路只要允許這一個網址，不會每版都換路徑）
   try { autoUpdater.setFeedURL({ provider: 'generic', url: 'https://lindlarcat69.github.io/dailylist/update' }); } catch (e) { logError('更新網址：' + e); }
   if (PORTABLE) {
@@ -1001,10 +1008,11 @@ function setupUpdater() {
   autoUpdater.on('update-available', info => { if (startupWindow) send({ kind: 'updating', version: info.version }); });
   autoUpdater.on('download-progress', p => { if (startupWindow) send({ kind: 'updatingProgress', percent: Math.round(p.percent || 0) }); });
   autoUpdater.on('update-downloaded', info => {
+    if (updateReady !== info.version) updLog('dl', info.version);
     updateReady = info.version; if (D.updPending !== info.version) { D.updPending = info.version; save(); }
     if (updTried(info.version) >= 2) { send({ kind: 'updatingFailed' }); updFailCard(info.version); return; }
     if (startupWindow) {
-      markTry(info.version);
+      markTry(info.version); updLog('start', info.version);
       send({ kind: 'updatingRestart', version: info.version });
       setTimeout(() => { quitting = true; save(); autoUpdater.quitAndInstall(true, true); }, 1500);
     } else { send({ kind: 'update', version: info.version }); askUpdate(); }
@@ -1039,8 +1047,8 @@ function askUpdate() {
   const key = 'update|' + updateReady; if (ALARMS.has(key)) return;
   showAlarm({ key, id: '__update', occ: updateReady, phase: 'update', name: `新版本 v${updateReady} 準備好了`, note: '', remind: '', due: '', action: false });
 }
-function noInstallOnQuit() { try { if (autoUpdater) autoUpdater.autoInstallOnAppQuit = false; } catch (e) {} }
-function installUpdate() { markTry(updateReady); quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
+function noInstallOnQuit() { try { if (autoUpdater && autoUpdater.autoInstallOnAppQuit && updateReady) updLog('skip', updateReady); if (autoUpdater) autoUpdater.autoInstallOnAppQuit = false; } catch (e) {} }
+function installUpdate() { markTry(updateReady); updLog('click', updateReady); quitting = true; save(); if (LEARN) LEARN.stopWatch(); setTimeout(() => autoUpdater.quitAndInstall(true, true), 300); }
 
 // ───────── 個人設定跟著帳號走（金鑰、背景、外觀）─────────
 // 只有自己讀得到；換電腦登入會自動帶過來，換別人登入會清掉
@@ -1592,12 +1600,12 @@ const API = {
     save(); return { ok: true };
   },
   'log'(b) { logError(String(b.m || '').slice(0, 300)); return { ok: true }; },
-  'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}`, today: todaySummary() }, errs: ERRQ.slice().reverse() }; },
+  'health/get'() { return { info: { ver: VERSION, portable: PORTABLE, os: `Windows ${require('os').release()}`, today: todaySummary(), upd: (D.updLog || []).slice(-8) }, errs: ERRQ.slice().reverse() }; },
   'health/ack'(b) { ERRQ.splice(0, Math.min(+b.n || 0, ERRQ.length)); return { ok: true }; },
   'cloud/touch'() { const n = Date.now(); for (const t of D.tasks) t.mtime = n; D.cloud.dirty = true; return { ok: true }; },
   'update/install'() {
     if (!autoUpdater || !updateReady) return { ok: false };
-    quitting = true; save();
+    updLog('click', updateReady); quitting = true; save();
     setImmediate(() => autoUpdater.quitAndInstall(true, true));
     return { ok: true };
   },
@@ -1656,5 +1664,6 @@ else {
     }
   });
   app.on('window-all-closed', () => {});
-  app.on('before-quit', () => { quitting = true; if (LEARN) LEARN.stopWatch(); });
+  app.on('before-quit', () => { quitting = true; if (LEARN) LEARN.stopWatch();
+    try { if (autoUpdater && app.isPackaged && autoUpdater.autoInstallOnAppQuit && updateReady && !(D.updLog || []).slice(-1).some(x => x.v === updateReady && ['click', 'start', 'quit'].includes(x.e))) updLog('quit', updateReady); } catch (e) {} });
 }

@@ -263,6 +263,7 @@ async function drawUsage(){
 }
 const verNum = v => String(v||'').split('.').map(Number).reduce((a,x)=>a*1000+(x||0),0);
 function agoText(iso){ const m = Math.round((Date.now()-new Date(iso))/60000); if (!(m>=0)) return ''; if (m<2) return '剛剛'; if (m<60) return m+' 分鐘前'; const h=Math.round(m/60); if (h<24) return h+' 小時前'; return Math.round(h/24)+' 天前'; }
+const UPD_EV = { dl:'下載好', start:'剛打開就裝', click:'按了更新', quit:'關掉時裝', skip:'⚠ 關機時跳過不裝', ok:'✓ 新版開好了', manual:'手動重裝' };
 function healthLine(m, h){
   if (!h) return `<div class="hl"><span class="hint">還沒有回報（他更新到 4.12 以後打開清單就會出現）</span></div>`;
   const pc = h.pc, web = h.web, errs = [...(pc&&pc.errs||[]).map(x=>({...x,k:'pc'})), ...(web&&web.errs||[]).map(x=>({...x,k:'web'}))];
@@ -272,6 +273,7 @@ function healthLine(m, h){
     ${pc?`<span class="${old?'bad':''}" title="${esc(pc.os||'')}">💻 v${esc(pc.ver)}${pc.portable?'（免安裝版）':''}${old?' ・舊版':''}</span><span class="${stale?'bad':''}">最後上線 ${agoText(pc.at)}</span>`:'<span>💻 沒有用電腦版</span>'}
     ${web?`<span>📱 ${agoText(web.at)}</span>`:''}
     ${errs.length?`<button class="sb errb" data-me="${m.uid}">⚠ ${errs.length} 筆錯誤</button>`:''}</div>
+    ${pc&&(pc.upd||[]).length?`<div class="hl updlog" title="更新紀錄（最近幾次）">🔄 ${pc.upd.map(x=>`${esc(new Date(x.t).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}))} ${esc(UPD_EV[x.e]||x.e)}${x.v?' v'+esc(x.v):''}`).join(' → ')}</div>`:''}
     ${MBE===m.uid&&errs.length?`<div class="qa errlist">${errs.map(e=>`<div><b>${esc(new Date(e.t).toLocaleString('zh-TW',{hour12:false}))}</b> ${e.k==='web'?'📱':'💻'} ${esc(e.m)}</div>`).join('')}
       <div style="display:flex;gap:6px;justify-content:flex-end"><button class="mini" data-mecopy="${m.uid}">複製（貼給 Claude 看）</button><button class="mini" data-meclr="${m.uid}">清除</button></div></div>`:''}`;
 }
