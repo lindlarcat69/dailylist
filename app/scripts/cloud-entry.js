@@ -272,6 +272,26 @@ const Cloud = {
     await updateDoc(doc(db, 'assignments', id), ...args);
   },
   async unassign(id) { await deleteDoc(doc(db, 'assignments', id)); },
+  /** 被指派的人：請指派的人把這件事刪掉（on = false 取消請求） */
+  async asgDelReq(id, on) {
+    if (!me) throw new Error('請先登入');
+    await updateDoc(doc(db, 'assignments', id), new FieldPath('st', me.uid, 'del'), on ? { at: new Date().toISOString() } : deleteField(), new FieldPath('st', me.uid, 'delNo'), deleteField());
+  },
+  /** 指派的人回答刪除請求：同意 → 把這個人拿掉（只剩他一個就整筆刪掉）；不同意 → 告訴他 */
+  async asgDelAnswer(id, uid, ok) {
+    if (!me) throw new Error('請先登入');
+    const ref = doc(db, 'assignments', id);
+    await runTransaction(db, async tx => {
+      const s = await tx.get(ref); if (!s.exists()) return;
+      const d = s.data(); if (d.from !== me.uid) throw new Error('只有指派的人可以決定');
+      if (!((d.st || {})[uid] || {}).del) return;   // 他已經取消請求了
+      if (ok) {
+        const to = (d.to || []).filter(u => u !== uid); if (!to.length) { tx.delete(ref); return; }
+        const toNames = { ...(d.toNames || {}) }, st = { ...(d.st || {}) }; delete toNames[uid]; delete st[uid];
+        tx.update(ref, { to, toNames, st });
+      } else tx.update(ref, new FieldPath('st', uid, 'del'), deleteField(), new FieldPath('st', uid, 'delNo'), { at: new Date().toISOString() });
+    });
+  },
   /** 被指派的人回報：完成／逾時／取消（s = null） */
   async setAsgStatus(id, occ, s) {
     if (!me) return;

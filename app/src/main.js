@@ -228,7 +228,7 @@ function item(t, occ, extra = {}) {
   return Object.assign({ id: t.id, occ, name: t.name, note: t.note || '', done: has('done', t.id, occ), freq: freqLabel(t),
     remind: t.remind || '', action: (a.mode || 'none') !== 'none', actionLabel: actionLabel(t), askDate: !!a.askDate,
     snooze: D.snooze[t.id] || '', forDate: t.forDate || '', skipped: has('skipped', t.id, occ), carriedTo: has('moved', t.id, occ),
-    due: t.due || '', overdue: has('overdue', t.id, occ) && !has('done', t.id, occ), asg: !!t.asg, from: t.asg ? (t.fromName || '') : '', self: !!t.self }, extra);
+    due: t.due || '', overdue: has('overdue', t.id, occ) && !has('done', t.id, occ), asg: !!t.asg, from: t.asg ? (t.fromName || '') : '', self: !!t.self, delReq: !!t.delReq }, extra);
 }
 /** 今天的進度（給管理者的「團隊進度」）：完成幾件、還有哪些過了時間沒做 */
 function todaySummary() {
@@ -627,8 +627,8 @@ function alarmCard(t, occ, phase) {
 function showAlarm(card) {
   ALARMS.set(card.key, card);
   if (S().toast && Notification.isSupported() && card.phase !== 'snooze') {
-    const title = card.phase === 'updfail' ? '⚠ ' + card.name : card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'order' ? `🛒 該叫貨了：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
-    const n = new Notification({ title, body: card.phase === 'updfail' ? card.label : card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'order' ? `${card.label}。叫貨了嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
+    const title = card.phase === 'updfail' ? '⚠ ' + card.name : card.phase === 'info' ? `${card.tag}：${card.name}` : card.phase === 'stock' ? `📦 ${card.stage === 2 ? '已到期' : '快到期'}：${card.name}` : card.phase === 'order' ? `🛒 該叫貨了：${card.name}` : card.phase === 'asgdel' ? `🗑 ${card.who} 想刪掉：${card.name}` : card.phase === 'update' ? '⬆ ' + card.name : card.phase === 'detect' ? '🔍 做完了嗎：' + card.name : card.phase === 'overdue' ? '已逾時：' + card.name : card.phase === 'final' ? '最後提醒：' + card.name : '提醒：' + card.name;
+    const n = new Notification({ title, body: card.phase === 'updfail' ? card.label : card.phase === 'info' ? (card.label || '') : card.phase === 'stock' ? `${card.label}，都用完了嗎？` : card.phase === 'order' ? `${card.label}。叫貨了嗎？` : card.phase === 'asgdel' ? `${card.label}，同意嗎？` : card.phase === 'update' ? '更新只要幾秒，清單會自動重開。往右滑現在更新' : card.phase === 'detect' ? `剛剛用完「${card.label}」，做完了就往右滑` : card.due ? `${card.due} 前要完成` : (card.note || '點這裡打開清單'), icon: ICON, silent: false });
     n.on('click', () => showWindow()); n.show();
   }
   if (alarmWin && !alarmWin.isDestroyed()) { alarmWin.showInactive(); sendAlarms(); return; }
@@ -726,7 +726,7 @@ function buildAsg() {
   if (!uid || c.uid !== uid) { ASG = []; SENT = []; return; }
   // 排進自己日常的那筆指派就收起來
   ASG = (c.toMe || []).filter(a => !(((a.st || {})[uid] || {}).plan)).map(a => ({ days: [], monthday: 1, interval: 1, ...a.task, id: 'as_' + a.id, asg: a.id, fromName: a.fromName || '',
-    self: a.from === uid, created: (a.task && a.task.created) || (a.created || '').slice(0, 10) || d2s(today()), action: blankAction() }));
+    self: a.from === uid, delReq: !!(((a.st || {})[uid] || {}).del), created: (a.task && a.task.created) || (a.created || '').slice(0, 10) || d2s(today()), action: blankAction() }));
   SENT = c.sent || [];
 }
 // 這個指派「最近一次該做的日子」和「下一次」
@@ -810,6 +810,21 @@ function asgSync(b) {
       if (pl && !(((old.st || {})[u] || {}).plan)) infoCard(`🔁 ${(a.toNames || {})[u] || '?'} 排進日常了`, (a.task || {}).name || '', pl.label || '', `plan|${a.id}|${u}`);
     }
   }
+  // 🗑 刪除請求：別人請我刪掉我指派的事 → 跳卡片問我（右滑同意、左滑留著）；還沒回答的，重開程式也會再問
+  const delValid = new Set();
+  for (const a of D.asgCache.sent || []) for (const [u, m] of Object.entries(a.st || {})) {
+    if (u === uid || !(m && m.del)) continue;
+    const key = `asgdel|${a.id}|${u}|${m.del.at}`; delValid.add(key); if (ALARMS.has(key)) continue;
+    showAlarm({ key, id: '__asgdel', occ: m.del.at, phase: 'asgdel', asg: a.id, uid: u, name: (a.task || {}).name || '',
+      label: `${(a.toNames || {})[u] || '?'} 想把這件事刪掉`, who: (a.toNames || {})[u] || '?', note: '', remind: '', due: '', action: false });
+  }
+  for (const k of [...ALARMS.keys()]) if (k.startsWith('asgdel|') && !delValid.has(k)) dropAlarm(k);   // 他取消了，或我在別台回答了
+  // 我請別人刪、他同意了 → 告訴我一聲（那件事已經從清單消失）
+  if (prev) for (const a of prev.toMe || []) if ((((a.st || {})[uid] || {}).del) && !(D.asgCache.toMe || []).some(x => x.id === a.id))
+    infoCard(`🗑 ${a.fromName || '指派的人'} 同意刪掉了`, (a.task || {}).name || '', '已經從你的清單拿掉', `delok|${a.id}`);
+  // 我請別人刪、他沒同意 → 告訴我
+  for (const a of D.asgCache.toMe || []) { const n = ((a.st || {})[uid] || {}).delNo;
+    if (n) infoCard(`🗑 ${a.fromName || '指派的人'} 想留著`, (a.task || {}).name || '', '沒同意刪掉；有問題可以直接問他', `delno|${a.id}|${n.at}`); }
   applying = true; try { save(); } finally { applying = false; }
   send({ kind: 'refresh' });
   // 我指派出去的：完成狀態也只留最近 90 天（一天整理一次）
@@ -1430,6 +1445,10 @@ const API = {
       if (b.act === 'open') { openBoard(); return { ok: true }; }
       const args = b.act === 'done' ? [card.item, 'used', { bid: card.batch, today: d2s(today()) }] : [card.item, 'ack', { bid: card.batch, stage: card.stage, today: d2s(today()) }];
       send({ kind: 'rpc', id: 0, fn: 'stockOp', args });
+      dropAlarm(b.key); return { ok: true };
+    }
+    if (card.phase === 'asgdel') {   // 右滑：同意刪掉；左滑：留著（他會收到通知）
+      send({ kind: 'rpc', id: 0, fn: 'asgDelAnswer', args: [card.asg, card.uid, b.act === 'done'] });
       dropAlarm(b.key); return { ok: true };
     }
     if (card.phase === 'order') {

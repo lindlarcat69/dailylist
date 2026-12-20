@@ -63,7 +63,7 @@ function taskHtml(it, sec){
       ${it.action?`<button class="go" data-a="open">打開</button>`:''}</div>
     <div class="fold"><div class="fi"><div class="more">
       ${it.note?`<div class="note">${esc(it.note)}</div>`:''}
-      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}${it.quick&&!it.done?'<button class="sb pri" data-a="promote">📋 轉成任務</button>':''}${it.quick&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="share">📌 分享成便籤</button>':''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg&&!it.self&&!it.done&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="toDaily" title="變成你自己的日常任務，指派的人會收到你排成什麼">🔁 排進我的日常</button>':''}${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
+      <div class="acts">${it.action?`<button class="sb" data-a="openDate">選日期打開</button>`:''}${it.quick&&!it.done?'<button class="sb pri" data-a="promote">📋 轉成任務</button>':''}${it.quick&&S.cloud&&S.cloud.uid?'<button class="sb" data-a="share">📌 分享成便籤</button>':''}<button class="sb" data-a="snooze">提醒我…</button>${it.asg&&!it.self&&!it.done&&S.cloud&&S.cloud.uid&&!it.delReq?'<button class="sb" data-a="toDaily" title="變成你自己的日常任務，指派的人會收到你排成什麼">🔁 排進我的日常</button>':''}${it.asg&&!it.self&&S.cloud&&S.cloud.uid?(it.delReq?'<button class="sb" data-a="delReq" data-on="0" title="按一下取消請求">⏳ 已請他刪掉（取消）</button>':'<button class="sb" data-a="delReq" data-on="1" title="這件事不用做了：請指派的人刪掉，他同意後就會從你的清單消失">🗑 請他刪掉</button>'):''}${it.asg?`<span class="hint" style="align-self:center">${it.self?'你指派的（在 👤 裡改）':`${esc(it.from)} 指派給你的`}</span>`:'<button class="sb" data-a="edit">編輯</button>'}</div>
     </div></div></div></div>`;
 }
 $('#list').addEventListener('click', async e => {
@@ -99,6 +99,8 @@ $('#list').addEventListener('click', async e => {
   if (a==='share') openBoard({ title: it.name });
   if (a==='promote') toTask(id);
   if (a==='toDaily') asgToDaily(it, id);
+  if (a==='delReq'){ const on = b.dataset.on==='1', asgId = String(id).replace(/^as_/,'');
+    try { await Cloud.asgDelReq(asgId, on); toast(on ? `已請 ${it.from||'指派的人'} 刪掉，他同意後就會消失` : '取消了，這件事會留著'); } catch(err){ toast('沒送出：'+(err.message||err), true); } }
   if (a==='snooze') openSnooze(it);
 });
 /* 便利貼 → 正式任務：同一件事改成有日期、會重複或有提醒的任務（用一句話新增的規則或 AI 先幫忙填） */
