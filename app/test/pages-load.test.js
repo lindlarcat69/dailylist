@@ -17,3 +17,4 @@ test('主視窗的程式（src/ui/*.js 照載入順序放在一起）載入得�
   inline('index.html').forEach((c, i) => compile(c, `index.html 第 ${i + 1} 段`));
 });
 test('主程式 main.js 語法沒錯', () => compile(fs.readFileSync(path.join(SRC, 'main.js'), 'utf8').replace(/^#!.*/, ''), 'main.js'));
+test('看照片 viewer.js 語法沒錯', () => compile(fs.readFileSync(path.join(SRC, 'viewer.js'), 'utf8'), 'viewer.js'));

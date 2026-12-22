@@ -1260,7 +1260,7 @@ const API = {
     D.tasks = D.tasks.filter(t => t.id !== b.id);
     D.deleted[b.id] = Date.now();
     for (const k of ['done', 'skipped', 'moved', 'snooze', 'reminded']) delete D[k][b.id];
-    save(); return { ok: true, snap: t0 ? { task: JSON.parse(JSON.stringify(t0)), marks } : null };
+    save(); send({ kind: 'refresh' }); return { ok: true, snap: t0 ? { task: JSON.parse(JSON.stringify(t0)), marks } : null };
   },
   'task/restore'(b) {   // 刪錯了按「復原」：用新的編號放回去（舊編號已經記成刪掉，雲端同步才不會打架）
     const t = b.task; if (!t) return { ok: false };

@@ -41,11 +41,12 @@ async function teamBackup(force){
   if (!force && Date.now() - (+localStorage.getItem('teamBkAt') || 0) < 3*3600e3) return { ok:true, skip:true };   // 3 小時內備過了
   const dump = await Cloud.teamDump();
   let members = []; try { members = await Cloud.listMembers(); } catch(e){ dump.errs.push('成員：'+e.message); }
-  const owner = new Map(); for (const n of NT.list) for (const i of (n.imgs||[])) owner.set(i, n.scope);
+  const owner = new Map(); for (const n of (NT.all||NT.list)) for (const i of (n.imgs||[])) owner.set(i, n.scope);
+  for (const x of (STK||[])) for (const i of (x.imgs||[])) owner.set(i, x.site);   // 庫存品項的照片
   const need = (await api('/api/teambk/needImgs', { ids:[...owner.keys()] })).need || [];
   for (const id of need) { try { const t = await Cloud.noteImgGet(id,false), d = await Cloud.noteImgGet(id,true);
     if (t || d) await api('/api/teambk/putImg', { id, t, d, scope: owner.get(id) }); } catch(e){} }
-  const r = await api('/api/teambk/save', { notes:NT.list, stock:STK, members, users:dump.users, asg:dump.asg, cats:STKCAT, by:c.name||'', errs:dump.errs });
+  const r = await api('/api/teambk/save', { notes:(NT.all||NT.list), stock:STK, members, users:dump.users, asg:dump.asg, cats:STKCAT, by:c.name||'', errs:dump.errs });
   if (r.ok) localStorage.setItem('teamBkAt', String(Date.now()));
   if (dump.errs.length) api('/api/log', { m:'團隊備份：'+dump.errs.join('；') });
   return { ...r, errs: dump.errs };
@@ -77,8 +78,9 @@ async function drawTbList(){
   const sameN = (a,b) => a.title===b.title && (a.cond||'')===(b.cond||'') && JSON.stringify(a.imgs||[])===JSON.stringify(b.imgs||[]);
   const sameS = (a,b) => JSON.stringify([a.batches||[],a.unit||'',SL.packsOf(a),a.plans||[],a.name,a.spec||'',a.zone,a.cats||[]])===JSON.stringify([b.batches||[],b.unit||'',SL.packsOf(b),b.plans||[],b.name,b.spec||'',b.zone,b.cats||[]]);
   if (TBK==='n'){
-    const now = new Map(NT.list.map(n=>[n.id,n]));
-    for (const n of (d.notes||[]).filter(n=>!n.deleted)) { const c = now.get(n.id), t = n.title.split('\n')[0].slice(0,40), sub = `${n.scope==='all'?'公司':n.scope}・${n.authorName||''}${(n.imgs||[]).length?`・${n.imgs.length} 張圖`:''}`;
+    const now = new Map((NT.all||NT.list).map(n=>[n.id,n])), myU = 'u:'+((Cloud.current()||{}).uid||'');
+    for (const n of (d.notes||[]).filter(n=>!n.deleted)) { const c = now.get(n.id), priv = String(n.scope||'').startsWith('u:') && n.scope !== myU;   // 別人的個人便條：只顯示是誰的，不顯示內容
+      const t = priv ? '🔒 個人便條' : n.title.split('\n')[0].slice(0,40), sub = `${n.scope==='all'?'公司':priv?'個人':n.scope==='u:'+((Cloud.current()||{}).uid||'')?'我的':n.scope}・${n.authorName||''}${(n.imgs||[]).length?`・${n.imgs.length} 張圖`:''}`;
       if (!c || c.deleted) rows += row(n.id, t, sub+'・現在不見了', '找回');
       else if (!sameN(n,c)) rows += row(n.id, t, sub+'・後來被改過', '換回這版'); }
     hint = '「後來被改過」的換回去時，現在的內容會留在那張便籤的修改紀錄裡。';

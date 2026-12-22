@@ -43,7 +43,7 @@ service cloud.firestore {
     // 據點便籤：「公司」大家都看得到；各據點的只有該據點的人和管理者看得到
     function mySite() { return get(memberDoc()).data.get('site', ''); }
     function moreSites() { return get(memberDoc()).data.get('sites', []); }
-    function canSee(scope) { return scope == 'all' || scope == mySite() || scope in moreSites() || isAdmin(); }
+    function canSee(scope) { return scope == 'all' || scope == mySite() || scope in moreSites() || scope == 'u:' + request.auth.uid || isAdmin(); }   // u:自己 → 個人便條（管理者只為了備份讀得到）
     match /notes/{id} {
       allow read: if isMember() && canSee(resource.data.scope);
       allow create: if isMember() && request.resource.data.author == request.auth.uid && canSee(request.resource.data.scope);

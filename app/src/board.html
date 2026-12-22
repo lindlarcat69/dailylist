@@ -186,7 +186,13 @@ body.stock .cv{display:none} body:not(.stock) .stk{display:none} body.stock #tid
   background:linear-gradient(180deg,var(--p1),var(--p2));box-shadow:0 1px 1px rgba(0,0,0,.08),0 3px 7px -2px rgba(60,40,0,.25);transform:rotate(var(--r,0deg))}
 .sc.y{--p1:#FFF6B5;--p2:#FBE98A}.sc.b{--p1:#DCEEFD;--p2:#BFDDF6}.sc.g{--p1:#DDF5D2;--p2:#C3EBB3}
 .sc::before{content:'';position:absolute;left:50%;top:-7px;width:44px;height:14px;transform:translateX(-50%) rotate(-3deg);background:rgba(255,255,255,.55);box-shadow:0 1px 2px rgba(0,0,0,.1)}
-.sc .sct{display:flex;align-items:baseline;gap:6px;min-width:0}
+.sc .sct{display:flex;align-items:baseline;gap:6px;min-width:0}.sc .sct.hph{padding-right:34px}
+.sc .sph{position:absolute;right:-7px;top:-9px;width:44px;height:44px;padding:0;border:3px solid #fff;border-radius:6px;overflow:hidden;background:#eee;box-shadow:0 2px 6px rgba(0,0,0,.25);transform:rotate(4deg);cursor:zoom-in;z-index:1}
+.sc .sph:hover{transform:rotate(0) scale(1.08)}.sc .sph img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.sc .sph i{position:absolute;right:1px;bottom:1px;background:rgba(0,0,0,.65);color:#fff;font-style:normal;font-size:.62rem;font-weight:700;padding:0 4px;border-radius:5px}
+.phs .gal{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));margin:8px 0}.phs .gal:empty{display:none}
+.phs.over{box-shadow:inset 0 0 0 3px var(--accent);border-radius:10px}
+.phs .g.up{opacity:.5}.phs .g.up::after{content:'上傳中…';position:absolute;inset:auto 0 0 0;background:rgba(0,0,0,.55);color:#fff;font-size:.7rem;text-align:center}
 .sc .sn{font-size:1rem;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sc .tm{font-size:.64rem;color:rgba(40,30,10,.5);white-space:nowrap}
 .sc .ss{font-size:.74rem;color:rgba(40,30,10,.65);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1em}
@@ -351,6 +357,7 @@ body.stklock .sc .qv{cursor:default}
 <div class="lbox" id="lbox"><img id="lbImg" alt=""><span>點一下關閉</span></div>
 <div class="wait" id="wait">讀取便籤中…</div>
 <script src="stocklib.global.js"></script>
+<script src="viewer.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -380,9 +387,14 @@ function boards(){
   if (isAdmin()) for (const s of B.sites) { if (s !== '其他' || B.notes.some(n=>n.scope==='其他')) list.push([s, ic+s]); }
   else for (const s of [mine, ...((me.sites||[]).filter(x=>x!==mine))]) list.push([s, ic+s]);
   if (isAdmin()) { const i = list.findIndex(b=>b[0]===mine), at = ui.mode === 'stock' ? 0 : 1; if (i>at) list.splice(at, 0, list.splice(i,1)[0]); }
+  if (ui.mode !== 'stock' && me.uid) list.push([myBoard(), '🔒 我的']);   // 個人便條：只有自己看得到
   return list;
 }
-const boardName = k => k === 'all' ? '公司' : k;
+// 從清單帶過來的：「📌 變成便條紙」放到「我的」，貼好後把那張臨時便利貼收掉
+const fromPrefill = p => ({ title: p.title || '', scope: p.mine && (B.me||{}).uid ? myBoard() : ui.board, quickId: p.quickId || '' });
+const myBoard = () => 'u:' + ((B.me||{}).uid || '');
+const isMine = k => String(k||'').startsWith('u:');
+const boardName = k => k === 'all' ? '公司' : isMine(k) ? '我的' : k;
 const live = () => B.notes.filter(n => !n.deleted);
 
 /* ── 上方：白板分頁、分類 ── */
@@ -391,7 +403,7 @@ function drawTop(){
   if (!bs.some(b=>b[0]===ui.board)) ui.board = ui.mode === 'stock' ? ((B.me||{}).site || (bs[0]||[])[0]) : 'all';
   if (ui.mode === 'stock' && !ui.kind) setKind(myKinds()[0]);
   const cnt = k => ui.mode === 'stock' ? (B.stock||[]).filter(x=>!x.deleted&&x.site===k&&SL.kindOf(x)===ui.kind).length : live().filter(n=>n.scope===k).length;
-  $('#tabs').innerHTML = bs.map(([k,l]) => `<button class="tab ${ui.board===k?'on':''}" data-b="${esc(k)}" data-drop="複製一份到${esc(boardName(k))}">${esc(l)}<span class="n">${cnt(k)}</span>${k!=='all'&&isAdmin()&&k!==(B.me||{}).site?'<span class="adm">管理</span>':''}</button>`).join('');
+  $('#tabs').innerHTML = bs.map(([k,l]) => `<button class="tab ${ui.board===k?'on':''}" data-b="${esc(k)}" data-drop="複製一份到${esc(boardName(k))}">${esc(l)}<span class="n">${cnt(k)}</span>${k!=='all'&&!isMine(k)&&isAdmin()&&k!==(B.me||{}).site?'<span class="adm">管理</span>':''}</button>`).join('');
   $('#add').textContent = ui.mode === 'stock' ? '＋ 新品項' : '＋ 新便條';
   $('#q').placeholder = ui.mode === 'stock' ? (ui.kind === 'supply' ? '🔍 搜尋品項（例如：洗碗精）' : '🔍 搜尋品項（例如：凍番茄）') : '🔍 搜尋（例如：凍番茄、報修、#優良農產）';
   if (ui.mode === 'stock') {
@@ -482,7 +494,10 @@ function shrink(file, max, maxLen, q0){
       res(d); }; im.src = fr.result; }; fr.readAsDataURL(file); });
 }
 async function prepImg(file){ return { t: await shrink(file, 420, 60000, .72), d: await shrink(file, 1600, 700000, .82) }; }
-function lightbox(src){ $('#lbImg').src = src || BLANK; $('#lbox').classList.add('on'); }
+function lightbox(src){ PhotoView.open([{ src }]); }
+// 一組圖片用看圖器打開（可以縮放、左右換張）；先顯示手上有的，大圖下載好自動換上
+const fullOf = i => FULL.has(i) ? FULL.get(i) : rpc('noteImgGet', i, true).then(d => { if (d) FULL.set(i, d); return d || IMG.get(i) || ''; });
+function viewImgs(ids, at){ PhotoView.open((ids || []).map(i => ({ src: FULL.get(i) || IMG.get(i) || '', full: () => fullOf(i) })), at || 0); }
 $('#lbox').onclick = () => $('#lbox').classList.remove('on');
 
 // 已閱印章：名字的後兩個字，越左邊越早看
@@ -831,7 +846,8 @@ function stockList(zone, all){
 function stockCard(it){
   const t = stkTotal(it), w = expWarn(it), rot = ((it.id.charCodeAt(1) + it.id.charCodeAt(3)) % 5 - 2) * .5;
   return `<div class="sc ${zoneColor(it.zone)} ${t <= 0 ? 'zero' : ''}" data-id="${it.id}" style="--r:${rot}deg">
-    <div class="sct"><b class="sn" title="${esc(it.name)}">${esc(it.name)}</b><span class="tm" title="最後修改">${mdhm(it.updated)}</span></div>
+    ${(it.imgs || []).length ? `<button class="sph" data-ph title="看照片（${it.imgs.length} 張）"><img data-img="${it.imgs[0]}" src="${IMG.get(it.imgs[0]) || needImg(it.imgs[0]) || BLANK}" alt="">${it.imgs.length > 1 ? `<i>${it.imgs.length}</i>` : ''}</button>` : ''}
+    <div class="sct ${(it.imgs || []).length ? 'hph' : ''}"><b class="sn" title="${esc(it.name)}">${esc(it.name)}</b><span class="tm" title="最後修改">${mdhm(it.updated)}</span></div>
     <div class="ss">${catTags(it)}${esc(it.spec || '')}</div>
     ${w ? `<div class="sw ${w.l <= 0 ? 'red' : ''}">⚠ ${mdD(w.b.exp)} ${w.l < 0 ? '已過期' : w.l === 0 ? '今天到期' : '到期'} ${esc(fq(it, w.b.qty))}</div>` : '<div class="sw"></div>'}
     <div class="sq"><button data-d="-1" title="用掉 1 ${esc(it.unit || '')}（先扣最早那批）">－</button><span class="qv ${hasPk(it) ? 'pk' : ''}" title="點一下直接改數量（盤點）${hasPk(it) ? `\n${esc(SL.packText(it))}，共 ${t} ${esc(it.unit || '')}` : ''}">${fqH(it, t)}</span>${hasPk(it) ? `<button class="lvb" data-lv title="換一層顯示（${esc(SL.levels(it).map(l => l.u).join('／'))}）">⇅</button>` : ''}<button data-d="1" title="加 1 ${esc(it.unit || '')}">＋</button></div>
@@ -862,6 +878,7 @@ $('#stk').addEventListener('click', async e => {
   const za = e.target.closest('[data-zadd]'); if (za) { if (!needUnlock()) openStockNew(za.dataset.zadd); return; }
   const card = e.target.closest('.sc'); if (!card || ui.sdragged) return;
   const it = (B.stock || []).find(x => x.id === card.dataset.id); if (!it) return;
+  if (e.target.closest('[data-ph]')) { useMark('board.photoView'); return viewImgs(it.imgs, 0); }   // 卡片上的小照片：直接看大圖
   if (e.target.closest('[data-lv]')) { useMark('board.level'); setLv(it, (lvOf(it) + 1) % SL.levels(it).length); drawStock(); return; }   // 只是換看法，不用解鎖
   const d = e.target.closest('[data-d]');
   if (d) { if (needUnlock()) return;
@@ -931,6 +948,43 @@ $('#stk').addEventListener('pointerdown', e => {
   window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
 });
 // 點開品項：每一批的進貨日、數量、效期，進貨、用完
+// 📷 品項照片：存法跟便條圖片一樣（縮圖＋大圖，看得到這個據點的人才看得到）；加、拿掉都會記進異動紀錄
+async function prepStockImg(file){ return { t: await shrink(file, 360, 40000, .7), d: await shrink(file, 1280, 260000, .78) }; }
+function stockPhotos(it){
+  const box = $('#phG'); if (!box) return;
+  const ids = (it.imgs || []).slice(), up = [];
+  const draw = () => { box.innerHTML = ids.map((i, j) => `<div class="g" data-pv="${j}"><img data-img="${i}" src="${IMG.get(i) || needImg(i) || BLANK}" alt=""><button class="rm" data-prm="${esc(i)}" title="拿掉這張">✕</button></div>`).join('')
+      + up.map(x => `<div class="g up"><img src="${x.t}" alt=""></div>`).join('');
+    box.querySelectorAll('[data-pv]').forEach(g => g.onclick = e => { if (e.target.closest('[data-prm]')) return; viewImgs(ids, +g.dataset.pv); });
+    box.querySelectorAll('[data-prm]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (needUnlock()) return;
+      if (!(await askSure(`把這張照片從 <b>${esc(it.name)}</b> 拿掉？`))) return;
+      const id = b.dataset.prm, next = ids.filter(x => x !== id);
+      try { await rpc('stockOp', it.id, 'imgs', { imgs: next, today: todayS() }); ids.splice(ids.indexOf(id), 1); draw(); rpc('noteImgDel', id).catch(() => {}); toast('拿掉了'); }
+      catch (err) { toast('沒拿掉：' + err.message, true); } }); };
+  const add = async files => {
+    const fs = [...(files || [])].filter(f => /^image\//.test(f.type)); if (!fs.length) return;
+    if (needUnlock()) return;
+    if (ids.length + up.length + fs.length > SL.IMG_MAX) return toast(`每個品項最多 ${SL.IMG_MAX} 張照片`, true);
+    useMark('board.photoAdd');
+    for (const f of fs) {
+      let x; try { x = await prepStockImg(f); } catch (err) { toast(err.message, true); continue; }
+      up.push(x); draw();
+      try { const id = await rpc('noteImgPut', it.site, x.t, x.d); IMG.set(id, x.t); FULL.set(id, x.d);
+        await rpc('stockOp', it.id, 'imgs', { imgs: [...ids, id], today: todayS() }); ids.push(id); }
+      catch (err) { toast('照片沒傳上去：' + err.message, true); }
+      up.splice(up.indexOf(x), 1); draw();
+    }
+    toast('照片加好了');
+  };
+  draw();
+  $('#phAdd').onclick = () => { if (!needUnlock()) $('#phF').click(); };
+  $('#phF').onchange = e => { add(e.target.files); e.target.value = ''; };
+  const pp = $('#pop');
+  pp.onpaste = e => { if (e.target.closest('input,textarea')) return; const fs = [...((e.clipboardData || {}).items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (fs.length) { e.preventDefault(); add(fs); } };
+  pp.ondragover = e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); $('#phS').classList.add('over'); } };
+  pp.ondragleave = () => $('#phS').classList.remove('over');
+  pp.ondrop = e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); $('#phS').classList.remove('over'); add(e.dataTransfer.files); };
+}
 function openStock(it, keep){
   ui.stkOpen = it.id;
   const keepVals = keep && $('#siQ') ? { q: qtyRaw('siQ'), i: $('#siI').value, e: $('#siE').value, pd: $('#spD').value, pq: qtyRaw('spQ'), pn: $('#spN').value } : null;
@@ -941,6 +995,8 @@ function openStock(it, keep){
     <div class="meta"><span>📦 ${esc(it.site)}・${zoneName(it.zone)}${SL.itemCats(it).length ? `・${esc(SL.itemCats(it).join('、'))}` : ''}</span><span style="margin-left:auto">最後修改 ${mdhm(it.updated)}</span></div>
     <h2 style="margin-top:6px">${esc(it.name)} <span style="font-size:1rem;color:var(--ink3);font-weight:500">${esc(it.spec || '')}</span></h2>
     <div class="ptot"><span class="pq">${fqH(it, stkTotal(it))}</span>${hasPk(it) ? `<span class="lvs" title="選要用哪一層看（只影響你這台）">${SL.levels(it).map((l, i) => `<button data-plv="${i}" class="${lvOf(it) === i ? 'on' : ''}">${esc(l.u)}</button>`).join('')}</span><span class="meta">${esc(SL.packText(it))}，共 ${stkTotal(it)} ${esc(it.unit || '')}</span>` : ''}</div>
+    <div class="sec phs" id="phS"><b>📷 照片</b> <span class="meta">（讓大家一看就知道是哪個東西；最多 ${SL.IMG_MAX} 張）</span><div class="gal" id="phG"></div>
+      <div class="row" style="gap:8px;margin-top:2px"><button class="btn" id="phAdd">＋ 加照片</button><input type="file" id="phF" accept="image/*" multiple hidden><span class="meta">也可以直接把圖片拖進來，或按 Ctrl+V 貼上截圖</span></div></div>
     <div class="sec"><b>每一批（先進先出：用掉時會先扣最上面那批）</b>
       ${bs.length ? `<table class="bt"><tr><th>進貨日</th><th>數量</th><th>效期</th><th></th></tr>${bs.map(b => { const l = b.exp ? leftDays(b.exp) : null;
         return `<tr><td>${mdD(b.in) || '—'}</td><td>${esc(fq(it, b.qty))}</td><td>${b.exp ? `${mdD(b.exp)} <span class="${l <= 0 ? 'red' : l <= 7 ? 'amb' : ''}">${expText(b)}</span>` : '<span style="color:var(--ink3)">沒填</span>'}</td>
@@ -980,6 +1036,7 @@ function openStock(it, keep){
   const un = $('#unl'); if (un) un.onclick = () => { ui.unlockUntil = Date.now() + 10 * 60 * 1000; drawTop(); drawStock(); openStock(it, true); };
   document.querySelectorAll('[data-plv]').forEach(b => b.onclick = () => { setLv(it, +b.dataset.plv); drawStock(); openStock(it, true); });
   qtyLive('siQ', it); qtyLive('spQ', it);
+  stockPhotos(it);
   // 單位／包裝：改了會先算給你看原本的數量會變多少；規格裡寫了包裝的（例如 12盒/箱）可以一鍵帶入
   const pkInfo = () => { const pk = PKE.read(), bad = pkBad(pk), m = $('#sePkM'); if (!m) return;
     let r = null; try { r = bad ? null : SL.repack(it, pk.unit, pk.packs); } catch (e) { m.textContent = e.message; return; }
@@ -1159,7 +1216,7 @@ $('#scrim').onclick = e => { if (e.target.id === 'scrim') closePop(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#scrim').classList.contains('on')) closePop(); else $('#drawer').classList.remove('on'); } });
 // 兩個版本差在哪
 const FIELDS = [['title','重點'],['cond','補充'],['cat','分類'],['tags','標籤'],['scope','白板'],['color','顏色'],['imgs','圖片']];
-const fv = (k, v) => k === 'imgs' ? ((v || []).length ? `${v.length} 張` : '沒有') : k === 'tags' ? (v || []).map(t => '#' + t).join(' ') : k === 'scope' ? (v === 'all' ? '公司' : v) : k === 'color' ? ((COLORS.find(c => c[0] === v) || [])[1] || '') : (v || '');
+const fv = (k, v) => k === 'imgs' ? ((v || []).length ? `${v.length} 張` : '沒有') : k === 'tags' ? (v || []).map(t => '#' + t).join(' ') : k === 'scope' ? boardName(v) : k === 'color' ? ((COLORS.find(c => c[0] === v) || [])[1] || '') : (v || '');
 function diffs(newer, older){
   const out = [];
   for (const [k, l] of FIELDS) { const a = fv(k, older[k]), b = fv(k, newer[k]); if (a !== b) out.push(`${l}：${a ? `<del>${esc(a)}</del> → ` : ''}<ins>${esc(b || '（清空）')}</ins>`); }
@@ -1174,7 +1231,7 @@ function openNote(n){
   const vers = [{ ...n, at: n.updated, by: n.updatedByName }, ...(n.hist || [])];
   const edits = []; for (let i = 0; i < vers.length - 1; i++) { const d = diffs(vers[i], vers[i + 1]); if (d.length) edits.push({ by: vers[i].by || '', at: vers[i].at, d }); }
   pop(`<button class="x">✕</button>
-    <div class="meta"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:700"><i style="width:9px;height:9px;border-radius:50%;background:${col}"></i>${esc(cat)}</span><span>${n.scope==='all'?'🏢 公司':'📍 '+esc(n.scope)}</span><span style="margin-left:auto">${esc(n.authorName)}（${esc(n.authorSite||'')}）${md(n.created)} 寫的</span></div>
+    <div class="meta"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:700"><i style="width:9px;height:9px;border-radius:50%;background:${col}"></i>${esc(cat)}</span><span>${n.scope==='all'?'🏢 公司':isMine(n.scope)?'🔒 我的（只有你看得到）':'📍 '+esc(n.scope)}</span><span style="margin-left:auto">${esc(n.authorName)}（${esc(n.authorSite||'')}）${md(n.created)} 寫的</span></div>
     <h2 style="margin-top:8px">${esc(n.title)}</h2>
     ${n.cond?`<div class="body">${esc(n.cond)}</div>`:''}
     ${(n.imgs||[]).length?`<div class="gal">${n.imgs.map(i=>`<div class="g" data-big="${i}"><img data-imgf="${i}" src="${FULL.get(i) || IMG.get(i) || needImg(i) || BLANK}" alt=""></div>`).join('')}</div>`:''}
@@ -1189,7 +1246,7 @@ function openNote(n){
   $('#pc').onclick = async () => { try { await rpc('confirmNote', n.id, !mine); toast(mine ? '已取消確認' : `已蓋章：${(B.me||{}).name||''} ${md(new Date().toISOString())}`); closePop(); } catch (e) { toast('沒存到：' + e.message, true); } };
   $('#pe').onclick = () => openEditor(n);
   for (const i of (n.imgs||[])) if (!FULL.has(i)) needImg(i, true);
-  document.querySelectorAll('[data-big]').forEach(g => g.onclick = () => { const i = g.dataset.big; lightbox(FULL.get(i) || IMG.get(i)); if (!FULL.has(i)) needImg(i, true); });
+  document.querySelectorAll('[data-big]').forEach(g => g.onclick = () => viewImgs(n.imgs, n.imgs.indexOf(g.dataset.big)));
 }
 function openEditor(n){
   const E = { title: n.title || '', cond: n.cond || '', cat: n.cat || '', tags: (n.tags || []).slice(), color: n.color || '', scope: n.scope || ui.board };
@@ -1255,7 +1312,8 @@ function openEditor(n){
         if (top < w.scrollTop || bot > w.scrollTop + w.clientHeight) w.scrollTo({ top: Math.max(0, top - 60), behavior: 'smooth' }); }
       for (const i of (n.imgs || [])) if (E.scope !== n.scope || !E.imgs.includes(i)) rpc('noteImgDel', i).catch(() => {});
       if (E.scope !== ui.board) { ui.board = E.scope; drawTop(); }
-      closePop(); toast(!n.id ? '貼好了！' : n.author === (B.me||{}).uid ? '已儲存' : `改好了，已通知 ${n.authorName || '寫的人'}`);
+      const fromQ = !n.id && n.quickId; if (fromQ) { api('task/delete', { id: n.quickId }).catch(() => {}); n.quickId = ''; }
+      closePop(); toast(fromQ ? '貼到「我的」了，那張臨時便利貼也收掉了' : !n.id ? '貼好了！' : n.author === (B.me||{}).uid ? '已儲存' : `改好了，已通知 ${n.authorName || '寫的人'}`);
     } catch (e) { toast('沒存到：' + e.message, true); b.disabled = false; b.textContent = '再試一次'; }
   };
 }
@@ -1280,13 +1338,13 @@ function apply(x){
 }
 window.dl.onEvent(e => {
   if (e.kind === 'notes') apply(e);
-  if (e.kind === 'prefill') { if (e.note && e.note.mode === 'stock') { const b = document.querySelector('[data-m=stock]'); if (b && ui.mode !== 'stock') b.click(); } else openEditor({ title: e.note.title || '', scope: ui.board }); }
+  if (e.kind === 'prefill') { if (e.note && e.note.mode === 'stock') { const b = document.querySelector('[data-m=stock]'); if (b && ui.mode !== 'stock') b.click(); } else openEditor(fromPrefill(e.note)); }
 });
 api('board/init').then(x => {
   apply(x);
   if (B.me) { const mine = B.me.site; if (!isAdmin() && false) ui.board = mine; }
   if (x.prefill && x.prefill.mode === 'stock') { const b = document.querySelector('[data-m=stock]'); if (b) b.click(); }
-  else if (x.prefill) openEditor({ title: x.prefill.title || '', scope: ui.board });
+  else if (x.prefill) openEditor(fromPrefill(x.prefill));
   setTimeout(() => { if (!B.me) $('#wait').textContent = '請先在清單登入，便籤才看得到'; }, 4000);
 });
 window.__board = { openStock, openStockNew, drawStock, apply, get ui(){ return ui; }, uiRef: ui, openNote, openEditor, drawDrawer, B: () => B };

@@ -76,7 +76,8 @@ export function planLine(it) {
 }
 
 /* ── 所有改庫存的動作都走這一份（電腦、白板、手機共用），順便記下異動紀錄 ── */
-const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除', packs: '改單位／包裝', ordered: '已叫貨', use: '改每天用量' };
+export const IMG_MAX = 5;   // 每個品項最多幾張照片
+const OP_NAME = { restore: '復原', recount: '盤點', adjust: '加減', set: '盤點改數量', add: '進貨', used: '整批用完', editBatch: '改批次', applyPlans: '預計扣除（自動）', plan: '新增預計扣除', unplan: '取消預計扣除', packs: '改單位／包裝', ordered: '已叫貨', use: '改每天用量', imgs: '照片' };
 export const HIST_MAX = 40;
 export function pushHist(hist, e) { return [e, ...(hist || [])].slice(0, HIST_MAX); }
 /**
@@ -112,6 +113,11 @@ export function applyOp(cur, op, a, who, today) {
     const w = (cur.watch || []).filter(x => x.u !== a.uid); if (a.on) w.push({ u: a.uid, n: a.name || '' }); out.watch = w; return out; }
   else if (op === 'ordered') { out.ordered = a.on ? { at: now, by: who || '' } : null; note = a.on ? '進貨後自動清掉' : ''; }
   else if (op === 'use') { const u = cleanUse(a.use); out.use = u; note = u ? useText({ ...cur, use: u }) : '不用了'; }
+  else if (op === 'imgs') {   // 📷 品項照片（最多 IMG_MAX 張）；圖片本身另外存
+    const was = (cur.imgs || []).length, now2 = (a.imgs || []).filter(Boolean).slice(0, IMG_MAX);
+    if (JSON.stringify(now2) === JSON.stringify(cur.imgs || [])) return null;
+    out.imgs = now2; note = now2.length > was ? `加了 ${now2.length - was} 張（共 ${now2.length} 張）` : now2.length < was ? `拿掉 ${was - now2.length} 張（剩 ${now2.length} 張）` : `換了順序`;
+  }
   else if (op === 'adjust') out.batches = adjust(bs, a.delta, today);
   else if (op === 'set') out.batches = setTotal(bs, a.n, today);
   else if (op === 'add') { out.batches = addBatch(bs, a.b); note = a.b.exp ? `效期 ${a.b.exp}` : ''; }

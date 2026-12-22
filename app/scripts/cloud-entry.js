@@ -419,7 +419,7 @@ const Cloud = {
       tx.update(ref, on ? { deleted: true, deletedAt: new Date().toISOString(), deletedByName: me.name || '' } : { deleted: false, deletedAt: deleteField(), deletedByName: deleteField() });
       writeLog(tx, id, c, { at: new Date().toISOString(), by: me.name || '', op: on ? 'trash' : 'untrash', what: on ? '丟到垃圾桶' : '從垃圾桶救回來', from: t, to: t, note: '' }); });
   },
-  async stockPurge(id) { await deleteDoc(doc(db, 'stock', id)); },
+  async stockPurge(id) { try { const d = await getDoc(doc(db, 'stock', id)); for (const i of ((d.exists() && d.data().imgs) || [])) await Cloud.noteImgDel(i).catch(() => {}); } catch (e) {} await deleteDoc(doc(db, 'stock', id)); },
 
   /** 把別人指派給我的事排進自己的日常：告訴指派的人排成什麼，這筆指派就收起來 */
   async asgPlan(id, label) {
@@ -472,7 +472,7 @@ const Cloud = {
     const err = e => onErr && onErr(errText(e));
     if (me.role === 'admin') { unsubNotes = onSnapshot(collection(db, 'notes'), s => cb(s.docs.map(plain)), err); return; }
     // 一般成員：只拿「公司」和自己看得到的據點（資料庫規則也只允許這些）
-    unsubNotes = watchMany(collection(db, 'notes'), 'scope', ['all', ...mySites()], docs => cb(docs.map(plain)), err);
+    unsubNotes = watchMany(collection(db, 'notes'), 'scope', ['all', ...mySites(), 'u:' + me.uid], docs => cb(docs.map(plain)), err);
   },
   /** 新增或修改；修改時把舊版本存進 hist（最多 20 筆） */
   async saveNote(n, id) {
@@ -535,6 +535,7 @@ const Cloud = {
   async stockPurgeLog(id) {
     const d = await getDoc(doc(db, 'stock', id)); if (!d.exists()) return; const c = d.data(), t = SL.total(c);
     writeLog(null, id, c, { at: new Date().toISOString(), by: me.name || '', op: 'purge', what: '永久刪除', from: t, to: 0, note: '' });
+    for (const i of (c.imgs || [])) await Cloud.noteImgDel(i).catch(() => {});
     await deleteDoc(doc(db, 'stock', id));
   },
   nameToEmail,

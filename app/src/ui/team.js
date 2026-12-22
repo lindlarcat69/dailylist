@@ -8,7 +8,8 @@ function noteDot(){ const d=$('#noteDot'); if (d) d.style.display = NT.list.some
 function startNotesWatch(){
   if (!(window.Cloud && Cloud.current())) return;
   Cloud.watchNotes(list => {
-    NT.list = list; NT.loaded = true;
+    // 個人便條（u:某人）只有本人看得到；管理者讀得到別人的只是為了團隊總備份，畫面上不顯示
+    NT.all = list; NT.list = list.filter(n => !String(n.scope||'').startsWith('u:') || n.scope === 'u:'+myUid()); NT.loaded = true;
     const cut = Date.now() - 30*864e5;
     for (const n of list) if (n.deleted && n.deletedAt && new Date(n.deletedAt).getTime() < cut) { for (const i of (n.imgs||[])) Cloud.noteImgDel(i); Cloud.purgeNote(n.id).catch(()=>{}); }
     noteDot();

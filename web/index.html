@@ -122,6 +122,13 @@ small.amb{color:#9A5A00;font-weight:600} small.late{font-weight:600}
 @keyframes pls{0%,100%{transform:scale(1)}50%{transform:scale(1.12);background:#FFE7A8}}
 .ctag{font-style:normal;font-size:.68rem;font-weight:700;color:#fff;background:var(--c);border-radius:6px;padding:1px 5px;margin-right:5px;vertical-align:1px}
 .row.stk.zero{opacity:.55}
+.row .sph{flex:none;width:44px;height:44px;padding:0;border:2px solid #fff;border-radius:8px;overflow:hidden;position:relative;background:#eee;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.row .sph img{width:100%;height:100%;object-fit:cover;display:block}.row .sph i{position:absolute;right:1px;bottom:1px;background:rgba(0,0,0,.65);color:#fff;font-style:normal;font-size:.62rem;font-weight:700;padding:0 4px;border-radius:5px}
+.phg{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin:6px 0}.phg:empty{display:none}
+.phg .g{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#eee}.phg .g img{width:100%;height:100%;object-fit:cover;display:block}
+.phg .g .rm{position:absolute;right:4px;top:4px;width:26px;height:26px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.phg .g.up{opacity:.5}.phb{display:flex;gap:8px;margin:2px 0 10px}.phbtn{display:inline-flex;align-items:center;cursor:pointer}
+.sheet-in.locked .phbtn{opacity:.45}
 .chips.cats button{font-size:.78rem;padding:4px 9px}
 #toast.undo{display:flex;gap:12px;align-items:center;pointer-events:auto}
 #toast button{background:none;border:0;color:#FFD66B;font:inherit;font-weight:700}

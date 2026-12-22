@@ -259,3 +259,12 @@ test('設用量：數字不對就當作沒設', () => {
   assert.equal(SL.applyOp({ batches: [] }, 'use', { use: { q: 0 } }, 'x', '2026-12-17').use, null);
   assert.deepEqual(SL.applyOp({ batches: [] }, 'use', { use: { q: '16', n: '1', per: 'd', lead: '2', warn: '' } }, 'x', '2026-12-17').use, { q: 16, n: 1, per: 'd', lead: 2, warn: null });
 });
+test('品項照片：加、拿掉都記異動紀錄，不動數量，最多 5 張', () => {
+  const it = { batches: B(), imgs: ['p1'] };
+  const a = SL.applyOp(it, 'imgs', { imgs: ['p1', 'p2'] }, '黃杰', '2026-12-22');
+  assert.deepEqual(a.imgs, ['p1', 'p2']); assert.equal(a.batches, undefined); assert.equal(a._log.what, '照片'); assert.match(a._log.note, /加了 1 張/);
+  assert.equal(a._log.from, a._log.to);
+  assert.match(SL.applyOp(it, 'imgs', { imgs: [] }, 'x', '2026-12-22')._log.note, /拿掉 1 張/);
+  assert.equal(SL.applyOp(it, 'imgs', { imgs: ['p1'] }, 'x', '2026-12-22'), null);   // 沒變就不寫
+  assert.equal(SL.applyOp({ batches: [] }, 'imgs', { imgs: ['1', '2', '3', '4', '5', '6', '7'] }, 'x', '2026-12-22').imgs.length, SL.IMG_MAX);
+});

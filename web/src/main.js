@@ -5,6 +5,7 @@ import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPe
   browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
 import { initializeFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, persistentLocalCache, collection, query, where, updateDoc, deleteField, FieldPath, addDoc, getDocs, getDocsFromCache, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import * as SL from '../../app/scripts/stocklib.js';
+import '../../app/src/viewer.js';   // 看照片（可以縮放、左右滑），跟電腦版共用
 
 const CONFIG = {
   apiKey: 'AIzaSyAEscFoeASHRhsvYZw2pLOxltxF0oGRtyM',
@@ -331,18 +332,74 @@ function renderStock() {
     if (!sureBig(it, +v)) return;
     const prev = snap(it); stockOp(it.id, 'set', { n: +v }).then(ok => ok && undoToast(`${it.name} 改成 ${fq(it, +v)}`, it, prev, '盤點')); });
   document.querySelectorAll('[data-so]').forEach(b => b.onclick = () => stockSheet(STK.find(x => x.id === b.dataset.so)));
+  document.querySelectorAll('[data-ph]').forEach(b => b.onclick = () => { const it = STK.find(x => x.id === b.dataset.ph); if (it) viewImgs(it.imgs, 0); });
   $('#skNew').onclick = () => { if (!needUnlock()) stockNew(); };
 }
 const CAT_COL = ['#C0504D', '#E08A2E', '#C9A227', '#6A9B3E', '#2E8B7A', '#3A78B5', '#6C5BB5', '#B0559A', '#8A6E4B', '#7A7A7A'];
 const colOfCat = (z, c) => { const i = SL.catsOf(CATCFG, z).indexOf(c); return i < 0 ? '#999' : CAT_COL[i % CAT_COL.length]; };
 const catTags = it => SL.itemCats(it).filter(c => SL.catsOf(CATCFG, it.zone).includes(c)).map(c => `<i class="ctag" style="--c:${colOfCat(it.zone, c)}">${esc(c)}</i>`).join('');
+// ───── 📷 品項照片（跟電腦版存在同一個地方：縮圖 noteimg、大圖 noteimgfull）─────
+const IMG = new Map(), FULL = new Map(), IMGW = new Set();
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+async function imgGet(id, full) {
+  const M = full ? FULL : IMG; if (M.has(id)) return M.get(id);
+  const x = await getDoc(doc(db, full ? 'noteimgfull' : 'noteimg', id)); const v = x.exists() ? (full ? x.data().d : x.data().t) : ''; if (v) M.set(id, v); return v;
+}
+function needImg(id) {   // 縮圖：有就回傳，沒有就去拿，拿到自動換上
+  if (IMG.has(id)) return IMG.get(id); if (IMGW.has(id)) return '';
+  IMGW.add(id); imgGet(id, false).then(v => { if (v) document.querySelectorAll(`img[data-img="${id}"]`).forEach(i => i.src = v); }).catch(() => {}).finally(() => IMGW.delete(id));
+  return '';
+}
+function viewImgs(ids, at) { window.PhotoView.open((ids || []).map(i => ({ src: FULL.get(i) || IMG.get(i) || '', full: () => imgGet(i, true).then(v => v || IMG.get(i) || '') })), at || 0); }
+function shrink(file, max, maxLen, q0) {
+  return new Promise((res, rej) => { const u = URL.createObjectURL(file), im = new Image();
+    im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('這不是圖片，或手機的格式讀不到')); };
+    im.onload = () => { URL.revokeObjectURL(u); const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      let q = q0, d = c.toDataURL('image/jpeg', q); while (d.length > maxLen && q > .3) { q -= .1; d = c.toDataURL('image/jpeg', q); } res(d); };
+    im.src = u; });
+}
+async function imgPut(site, t, d) {
+  const id = doc(collection(db, 'noteimg')).id;
+  await setDoc(doc(db, 'noteimg', id), { scope: site, t, owner: me.uid, b: t.length });
+  await setDoc(doc(db, 'noteimgfull', id), { scope: site, d, owner: me.uid, b: d.length });
+  IMG.set(id, t); FULL.set(id, d); return id;
+}
+const imgDel = id => Promise.all(['noteimg', 'noteimgfull'].map(c => deleteDoc(doc(db, c, id)).catch(() => {})));
+const phThumb = it => (it.imgs || []).length ? `<button class="sph" data-ph="${it.id}" aria-label="看照片"><img data-img="${it.imgs[0]}" src="${needImg(it.imgs[0]) || BLANK}" alt="">${it.imgs.length > 1 ? `<i>${it.imgs.length}</i>` : ''}</button>` : '';
+
 function stkRow(it) {
   const t = SL.total(it), w = SL.expWarn(it, d2s(today()));
-  return `<div class="row stk z-${it.zone} ${t <= 0 ? 'zero' : ''}"><div class="tx" data-so="${it.id}"><span class="nm">${catTags(it)}<b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
+  return `<div class="row stk z-${it.zone} ${t <= 0 ? 'zero' : ''}">${phThumb(it)}<div class="tx" data-so="${it.id}"><span class="nm">${catTags(it)}<b>${esc(it.name)}</b> <small style="display:inline">${esc(it.spec || '')}</small></span>
       ${w ? `<small class="${w.left <= 0 ? 'late' : 'amb'}">⚠ ${mdS(w.b.exp)} ${w.expired ? '已過期' : w.today ? '今天到期' : '到期'} ${esc(fq(it, w.b.qty))}</small>` : `<small>${mdhm(it.updated)} 更新</small>`}
       ${(e => e ? `<small style="color:${e.need ? '#B23A1C' : '#3A6A3A'}">📉 估計剩 ${esc(fq(it, e.est))}${e.left !== Infinity ? `・${e.left} 天` : ''}${it.ordered ? '・🛒 已叫貨' : e.need ? '・該叫貨了' : ''}</small>` : '')(SL.stockEst(it, d2s(today()), (CATCFG || {}).off))}
       ${(pl => pl ? `<small style="color:${pl.after < 0 ? '#B23A1C' : '#3A5A8C'}">⏳ ${mdS(pl.first.date)} 預計 -${esc(fq(it, pl.first.qty))}${pl.first.note ? ' ' + esc(pl.first.note) : ''}${pl.n > 1 ? `（共 ${pl.n} 筆）` : ''}</small>` : '')(SL.planLine(it))}</div>
     <button class="qb" data-sd="-1" data-id="${it.id}">－</button><button class="qn ${t <= 0 ? 'zero' : ''} ${hasPk(it) ? 'pk' : ''}" data-sq="${it.id}">${fqH(it, t)}</button><button class="qb" data-sd="1" data-id="${it.id}">＋</button></div>`;
+}
+function sheetPhotos(it) {
+  const box = $('#phG'); if (!box) return;
+  const ids = (it.imgs || []).slice(), up = [];
+  const draw = () => { box.innerHTML = ids.map((i, j) => `<div class="g" data-pv="${j}"><img data-img="${i}" src="${IMG.get(i) || needImg(i) || BLANK}" alt="">${unlocked() ? `<span class="rm" data-prm="${esc(i)}">✕</span>` : ''}</div>`).join('')
+      + up.map(x => `<div class="g up"><img src="${x}" alt=""></div>`).join('');
+    box.querySelectorAll('[data-pv]').forEach(g => g.onclick = e => { if (e.target.closest('[data-prm]')) return; viewImgs(ids, +g.dataset.pv); });
+    box.querySelectorAll('[data-prm]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (needUnlock()) return; if (!confirm('把這張照片拿掉？')) return;
+      const id = b.dataset.prm; if (await stockOp(it.id, 'imgs', { imgs: ids.filter(x => x !== id) })) { ids.splice(ids.indexOf(id), 1); draw(); imgDel(id); toast('拿掉了'); } }); };
+  const add = async files => {
+    const fs = [...(files || [])]; if (!fs.length) return; if (needUnlock()) return;
+    if (ids.length + up.length + fs.length > SL.IMG_MAX) return toast(`每個品項最多 ${SL.IMG_MAX} 張照片`);
+    for (const f of fs) {
+      let t, d; try { t = await shrink(f, 360, 40000, .7); d = await shrink(f, 1280, 260000, .78); } catch (err) { toast(err.message); continue; }
+      up.push(t); draw();
+      try { const id = await imgPut(it.site, t, d); if (await stockOp(it.id, 'imgs', { imgs: [...ids, id] })) ids.push(id); else imgDel(id); }
+      catch (err) { toast('照片沒傳上去：' + (err.message || err)); }
+      up.splice(up.indexOf(t), 1); draw();
+    }
+    toast('照片加好了'); render();
+  };
+  draw();
+  for (const k of ['phCam', 'phLib']) { const inp = $('#' + k); inp.onchange = e => { add(e.target.files); e.target.value = ''; };
+    inp.parentElement.onclick = e => { if (e.target === inp) return; if (needUnlock()) e.preventDefault(); }; }   // 用 label 本身打開相機（iPhone 比較穩），沒解鎖就擋下來
 }
 function stockSheet(it, focusRecount) {
   if (!it) return;
@@ -357,6 +414,9 @@ function stockSheet(it, focusRecount) {
     ${(e => e ? `<div class="useest ${e.need ? 'neg' : ''}">📉 照用量估計大約剩 <b>${esc(fq(it, e.est))}</b>${e.left !== Infinity ? `，還能用 ${e.left} 個上班日（約 ${mdS(e.out)} 用完）` : ''}<br><small>${esc(SL.useText(it))}；剩 ${esc(fq(it, e.warn))} 時提醒叫貨</small></div>` : '')(SL.stockEst(it, td, (CATCFG || {}).off))}
     ${it.ordered ? `<p class="muted" style="margin:4px 0">🛒 ${esc(it.ordered.by || '')} ${mdS(String(it.ordered.at).slice(0, 10))} 已經叫貨了（進貨後自動清掉）</p>` : ''}
     ${SL.useOf(it) ? `<button class="ghost sm ${(it.watch || []).some(w => w.u === me.uid) ? 'on' : ''}" id="shW8" style="margin:2px 0 6px">${(it.watch || []).some(w => w.u === me.uid) ? '🔔 你會收到叫貨提醒（按一下取消）' : '🔕 需要叫貨提醒嗎？（提醒會跳在電腦版）'}</button>` : ''}
+    <div class="muted" style="font-size:.85rem;margin-top:6px">📷 照片 <small>（讓大家一看就知道是哪個東西；最多 ${SL.IMG_MAX} 張）</small></div>
+    <div class="phg" id="phG"></div>
+    <div class="phb"><label class="ghost sm phbtn">📷 拍照<input type="file" id="phCam" accept="image/*" capture="environment" hidden></label><label class="ghost sm phbtn">🖼 從相簿選<input type="file" id="phLib" accept="image/*" multiple hidden></label></div>
     <div class="muted" style="font-size:.85rem">每一批（用掉時先扣最上面的）</div>
     ${bs.length ? bs.map(b => { const l = b.exp ? SL.daysLeft(b.exp, td) : null;
       return `<div class="row" style="background:#fff;margin:0"><div class="tx"><span class="nm">${mdS(b.in)} 進貨 ${esc(fq(it, b.qty))}</span>
@@ -386,6 +446,7 @@ function stockSheet(it, focusRecount) {
     if (await stockOp(it.id, 'watch', { uid: me.uid, name: me.name || '', on })) { toast(on ? '🔔 快沒了會在電腦版提醒你叫貨' : '🔕 不會再提醒你這個品項'); m.classList.remove('on'); } };
   m.querySelectorAll('[data-plv]').forEach(b => b.onclick = () => { setLv(it, +b.dataset.plv); render(); stockSheet(it); });
   ['rcQ', 'siQ', 'spQ'].forEach(id => qtyLive(id, it));
+  sheetPhotos(it);
   if (focusRecount) setTimeout(() => { const h = $('#rcH'); if (h) h.scrollIntoView({ block: 'start' }); }, 50);
   const su = $('#shUnl'); if (su) su.onclick = () => { LOCK.until = Date.now() + 10 * 60 * 1000; render(); stockSheet(STK.find(x => x.id === it.id) || it); };
   $('#shLog').ontoggle = async () => { if (!$('#shLog').open || $('#shLog').dataset.ok) return; $('#shLog').dataset.ok = '1';
@@ -627,4 +688,4 @@ onAuthStateChanged(auth, async u => {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 測試用：不登入直接看畫面
-window.__dlPreview = (m, u, a, st, pg, x) => { me = m; U = u; ASG = a || []; if (st) STK = st; if (pg) PAGE = pg; if (x) { Object.assign(SEND, x.send || {}); SENT = x.sent || []; } render(); };
+window.__dlPreview = (m, u, a, st, pg, x) => { me = m; U = u; ASG = a || []; if (st) STK = st; if (pg) PAGE = pg; if (x) { Object.assign(SEND, x.send || {}); SENT = x.sent || []; for (const [k, v] of Object.entries(x.imgs || {})) { IMG.set(k, v); FULL.set(k, v); } } render(); };
